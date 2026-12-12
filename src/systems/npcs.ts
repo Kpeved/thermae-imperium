@@ -18,6 +18,8 @@ export interface RomanNpc {
   role: NpcRole;
   modelName: CharModelName;
   root: THREE.Object3D;
+  contactShadow: THREE.Mesh;
+  headBone?: THREE.Object3D;
   mixer: THREE.AnimationMixer;
   actions: Map<string, THREE.AnimationAction>;
   currentClip: string;
@@ -156,6 +158,23 @@ export class NpcManager {
     const loaded = this.assets.cloneCharacter(modelName);
     const root = new THREE.Group();
     root.add(loaded.scene);
+
+    // Grounded soft ambient occlusion shadow disc directly under feet so characters never look floating!
+    const shadowMat = new THREE.MeshBasicMaterial({
+      map: this.assets.contactShadowTex,
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    });
+    const contactShadow = new THREE.Mesh(new THREE.PlaneGeometry(0.92, 0.92), shadowMat);
+    contactShadow.rotation.x = -Math.PI / 2;
+    contactShadow.position.y = 0.016;
+    root.add(contactShadow);
+
+    const headBone = loaded.scene.getObjectByName('Head') ?? undefined;
+
     root.position.set(x, y, z);
     this.scene.add(root);
 
@@ -189,6 +208,8 @@ export class NpcManager {
       role,
       modelName,
       root,
+      contactShadow,
+      headBone,
       mixer,
       actions,
       currentClip: '',
@@ -656,6 +677,25 @@ export class NpcManager {
 
       npc.root.position.copy(npc.position);
       npc.root.rotation.y = npc.yaw;
+
+      // Grounded contact shadow adapts to soaking / lounging / standing
+      npc.contactShadow.visible = npc.state !== 'soaking';
+      npc.contactShadow.scale.set(1.0, 1.0, 1.0);
+
+      // Subtle living gaze tracking: nearby Roman NPCs turn slightly to look at the Bathkeeper!
+      if (npc.headBone && (npc.state === 'idle' || npc.state === 'lounging' || npc.state === 'needs_grooming' || npc.role === 'gaius')) {
+        const dxP = playerPos.x - npc.position.x;
+        const dzP = playerPos.z - npc.position.z;
+        const distP = Math.hypot(dxP, dzP);
+        if (distP < 5.2 && distP > 0.4 && Math.abs(playerPos.y - npc.position.y) < 1.6) {
+          let relYaw = Math.atan2(dxP, dzP) - npc.yaw;
+          while (relYaw > Math.PI) relYaw -= Math.PI * 2;
+          while (relYaw < -Math.PI) relYaw += Math.PI * 2;
+          if (Math.abs(relYaw) < 1.15) {
+            npc.headBone.rotation.y = THREE.MathUtils.clamp(relYaw * 0.45, -0.45, 0.45);
+          }
+        }
+      }
     }
 
     return { maxAwareness, beingWatchedBy };

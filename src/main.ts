@@ -1,4 +1,9 @@
 import * as THREE from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import './styles.css';
 import { AssetBank } from './core/assets';
 import { SoundEngine } from './core/audio';
@@ -13,6 +18,8 @@ import {
 import { BeltItem, GraphicsQuality, ServusOrder } from './types';
 import { BathhouseWorld, WorldInteractable } from './world/bathhouse';
 import { GAIUS_DAIS, POOLS, SUB_Y } from './world/blueprint';
+import { buildMediterraneanIBL } from './world/environment';
+import { RomanFilmicShader } from './world/shaders';
 import { NpcManager, RomanNpc } from './systems/npcs';
 import { PlayerController } from './systems/player';
 import { BathhouseSimulation } from './systems/simulation';
@@ -58,7 +65,9 @@ class ThermaeGame {
   private tmpDir = new THREE.Vector3();
 
   private isSoftwareWebGL = false;
-  private lastRenderTime = 0;
+  private composer!: EffectComposer;
+  private bloomPass!: UnrealBloomPass;
+  private filmicPass!: ShaderPass;
 
   public async boot(): Promise<void> {
     const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
@@ -87,15 +96,33 @@ class ThermaeGame {
     this.renderer.shadowMap.enabled = !this.isSoftwareWebGL;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.toneMappingExposure = 0.96;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x9bc7e6);
-    this.scene.fog = new THREE.FogExp2(0xdccbb2, 0.012);
+    this.scene.background = new THREE.Color(0x7fb4dc);
+    this.scene.fog = new THREE.FogExp2(0xe2d2b8, 0.0045);
 
-    this.camera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerHeight, 0.08, 120);
+    // Modern HDR Image-Based Lighting (calibrated for rich shadow depth + crisp marble/bronze reflections!)
+    this.scene.environment = buildMediterraneanIBL(this.renderer);
+    this.scene.environmentIntensity = 0.56;
+
+    this.camera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerHeight, 0.08, 160);
     this.scene.add(this.camera);
+
+    // Modern Post-Processing Pipeline: High-threshold HDR Bloom (flames/embers/sparkles only!) + OutputPass + Filmic Grade
+    this.composer = new EffectComposer(this.renderer);
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(window.innerWidth, window.innerHeight),
+      0.24, // selective crisp bloom strength
+      0.42, // tight warm halo radius
+      1.22  // HDR-only threshold so sunlit marble walls NEVER bloom into white haze!
+    );
+    this.composer.addPass(this.bloomPass);
+    this.composer.addPass(new OutputPass());
+    this.filmicPass = new ShaderPass(RomanFilmicShader);
+    this.composer.addPass(this.filmicPass);
 
     const fillEl = document.getElementById('loading-bar-fill')!;
     const statusEl = document.getElementById('loading-status')!;
@@ -198,6 +225,7 @@ class ThermaeGame {
       this.camera.aspect = window.innerWidth / window.innerHeight;
       this.camera.updateProjectionMatrix();
       this.renderer.setSize(window.innerWidth, window.innerHeight);
+      this.composer.setSize(window.innerWidth, window.innerHeight);
     });
 
     this.clock.start();
@@ -1616,7 +1644,20 @@ class ThermaeGame {
 
   private renderAndSchedule(idleDelayMs = 110): void {
     const t0 = performance.now();
-    this.renderer.render(this.scene, this.camera);
+    const isSub = this.started && (this.player.roomId === 'praefurnium' || this.player.roomId === 'tunnel');
+    if (this.filmicPass) {
+      this.filmicPass.uniforms.uTime.value = this.elapsed;
+      this.filmicPass.uniforms.uSubterranean.value = isSub ? 1.0 : 0.0;
+      this.filmicPass.uniforms.uVignette.value = isSub ? 0.42 : 0.24;
+    }
+    this.scene.environmentIntensity = isSub ? 0.24 : 0.56;
+
+    if (this.sim.graphicsQuality !== 'low' && this.composer) {
+      this.bloomPass.strength = isSub ? 0.42 : 0.24;
+      this.composer.render();
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
     const renderMs = performance.now() - t0;
 
     if (!this.isSoftwareWebGL && renderMs > 45) {

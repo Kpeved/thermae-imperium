@@ -22,7 +22,8 @@ import {
   SUB_Y,
   UPPER_Y,
 } from './blueprint';
-import { createGodRayMaterial, createRomanWaterMaterial, SteamField } from './shaders';
+import { MediterraneanSkyDome, SunlitDustMotes } from './environment';
+import { createFlameMaterial, createGodRayMaterial, createRomanWaterMaterial, SteamField } from './shaders';
 
 export interface DoorRuntime {
   spec: DoorSpec;
@@ -118,6 +119,11 @@ export class BathhouseWorld {
   private furnaceLight!: THREE.PointLight;
   private emberLights: Array<{ light: THREE.PointLight; baseIntensity: number; phase: number }> = [];
   private godRayMats: THREE.ShaderMaterial[] = [];
+  private flameMat!: THREE.ShaderMaterial;
+  private skyDome!: MediterraneanSkyDome;
+  private dustMotes!: SunlitDustMotes;
+  private contactShadowMat!: THREE.MeshBasicMaterial;
+  private edgeAoMat!: THREE.MeshBasicMaterial;
   private caldariumSteam!: SteamField;
   private tepidariumSteam!: SteamField;
   private furnaceSparks!: THREE.Points;
@@ -130,6 +136,21 @@ export class BathhouseWorld {
 
   constructor(assets: AssetBank) {
     this.assets = assets;
+    this.flameMat = createFlameMaterial();
+    this.contactShadowMat = new THREE.MeshBasicMaterial({
+      map: this.assets.contactShadowTex,
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    });
+    this.edgeAoMat = new THREE.MeshBasicMaterial({
+      map: this.assets.edgeAoTex,
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    });
     this.buildLighting();
     this.buildUpperRooms();
     this.buildSubterraneanPraefurnium();
@@ -142,10 +163,10 @@ export class BathhouseWorld {
   }
 
   private buildLighting(): void {
-    this.hemiLight = new THREE.HemisphereLight(0xfff1d6, 0x6b533b, 0.95);
+    this.hemiLight = new THREE.HemisphereLight(0xfff0d4, 0x4a3828, 0.34);
     this.group.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xffe4b5, 2.15);
+    this.sunLight = new THREE.DirectionalLight(0xffe2ad, 1.95);
     this.sunLight.position.set(14, 24, 12);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(2048, 2048);
@@ -155,37 +176,39 @@ export class BathhouseWorld {
     this.sunLight.shadow.camera.right = 24;
     this.sunLight.shadow.camera.top = 22;
     this.sunLight.shadow.camera.bottom = -22;
-    this.sunLight.shadow.bias = -0.0005;
+    this.sunLight.shadow.bias = -0.0004;
+    this.sunLight.shadow.normalBias = 0.032;
+    this.sunLight.shadow.radius = 3.5;
     this.group.add(this.sunLight);
 
-    // Richly tuned room bounce key lights (6 total for optimal WebGL2 throughput)
+    // Richly tuned room bounce key lights (balanced with HDR IBL so shadows retain deep 3D relief!)
     const addBounce = (x: number, y: number, z: number, color: number, intensity: number, dist: number) => {
-      const p = new THREE.PointLight(color, intensity, dist, 1.35);
+      const p = new THREE.PointLight(color, intensity, dist, 1.45);
       p.position.set(x, y, z);
       this.group.add(p);
       return p;
     };
 
-    // Atrium sunlit & oil-lamp golden fill
-    const atr = addBounce(0, 4.9, 3.2, 0xffebd0, 12.5, 30);
-    this.emberLights.push({ light: atr, baseIntensity: 12.5, phase: 0.4 });
-    // Frigidarium cool Mediterranean turquoise bounce
-    addBounce(-15.2, 4.6, 0, 0xbfe6f8, 12.0, 26);
+    // Atrium warm sunlit & brazier fill
+    const atr = addBounce(0, 4.9, 3.2, 0xffe4bc, 5.8, 28);
+    this.emberLights.push({ light: atr, baseIntensity: 5.8, phase: 0.4 });
+    // Frigidarium cool turquoise bounce
+    addBounce(-15.2, 4.6, 0, 0xaadcf5, 5.6, 25);
     // Tepidarium warm golden Pompeii fresco bounce
-    const tep = addBounce(15.2, 4.6, 0, 0xffd092, 13.0, 26);
-    this.emberLights.push({ light: tep, baseIntensity: 13.0, phase: 1.7 });
-    // Caldarium luminous misty amber steam glow
-    const cal = addBounce(0, 4.5, -11.5, 0xffbe7a, 12.5, 26);
-    this.emberLights.push({ light: cal, baseIntensity: 12.5, phase: 3.1 });
+    const tep = addBounce(15.2, 4.6, 0, 0xffc882, 6.4, 25);
+    this.emberLights.push({ light: tep, baseIntensity: 6.4, phase: 1.7 });
+    // Caldarium misty amber steam glow
+    const cal = addBounce(0, 4.5, -11.5, 0xffb46c, 6.2, 25);
+    this.emberLights.push({ light: cal, baseIntensity: 6.2, phase: 3.1 });
 
-    // Praefurnium roaring firebox light (flickers dramatically with furnace heat!)
-    this.furnaceLight = new THREE.PointLight(0xff6016, 22.0, 24, 1.25);
+    // Praefurnium roaring firebox light (dramatic contrast underground!)
+    this.furnaceLight = new THREE.PointLight(0xff5e14, 22.0, 24, 1.25);
     this.furnaceLight.position.set(0, SUB_Y + 1.25, -13.0);
     this.group.add(this.furnaceLight);
 
     // Subterranean service tunnel warm torch sconce fill
-    const tun = addBounce(4.2, SUB_Y + 2.0, -10.8, 0xff9b42, 11.5, 22);
-    this.emberLights.push({ light: tun, baseIntensity: 11.5, phase: 4.5 });
+    const tun = addBounce(4.2, SUB_Y + 2.0, -10.8, 0xff9b42, 11.0, 22);
+    this.emberLights.push({ light: tun, baseIntensity: 11.0, phase: 4.5 });
   }
 
   private addBox(
@@ -310,11 +333,68 @@ export class BathhouseWorld {
     h: number,
     rotY: number
   ): void {
+    const g = new THREE.Group();
+    g.position.set(x, y, z);
+    g.rotation.y = rotY;
+
     const plane = new THREE.Mesh(new THREE.PlaneGeometry(w, h), this.assets.materials.pompeiiFresco);
-    plane.position.set(x, y, z);
-    plane.rotation.y = rotY;
     plane.receiveShadow = true;
-    this.group.add(plane);
+    g.add(plane);
+
+    // Carved Roman travertine architectural frame around every fresco mural!
+    const trim = this.assets.materials.travertineMolding;
+    const border = 0.13;
+    const depth = 0.09;
+    const topRail = new THREE.Mesh(new THREE.BoxGeometry(w + border * 2.2, border, depth), trim);
+    topRail.position.set(0, h * 0.5 + border * 0.45, 0.03);
+    const botRail = new THREE.Mesh(new THREE.BoxGeometry(w + border * 2.2, border * 1.15, depth * 1.15), trim);
+    botRail.position.set(0, -h * 0.5 - border * 0.5, 0.035);
+    const leftRail = new THREE.Mesh(new THREE.BoxGeometry(border, h, depth), trim);
+    leftRail.position.set(-w * 0.5 - border * 0.45, 0, 0.03);
+    const rightRail = new THREE.Mesh(new THREE.BoxGeometry(border, h, depth), trim);
+    rightRail.position.set(w * 0.5 + border * 0.45, 0, 0.03);
+    for (const r of [topRail, botRail, leftRail, rightRail]) {
+      r.receiveShadow = true;
+      g.add(r);
+    }
+    this.group.add(g);
+  }
+
+  private addContactShadow(x: number, y: number, z: number, rx: number, rz = rx): void {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(rx * 2, rz * 2), this.contactShadowMat);
+    m.rotation.x = -Math.PI / 2;
+    m.position.set(x, y + 0.012, z);
+    this.group.add(m);
+  }
+
+  private addBaseboardAndAO(x: number, z: number, length: number, rotY: number): void {
+    const g = new THREE.Group();
+    g.position.set(x, UPPER_Y, z);
+    g.rotation.y = rotY;
+    // Carved Roman travertine dado plinth skirting
+    const plinth = new THREE.Mesh(
+      new THREE.BoxGeometry(length, 0.24, 0.11),
+      this.assets.materials.travertineMolding
+    );
+    plinth.position.set(0, 0.12, 0.05);
+    plinth.receiveShadow = true;
+    g.add(plinth);
+    // Floor-wall crevice ambient occlusion gradient band!
+    const ao = new THREE.Mesh(new THREE.PlaneGeometry(length, 0.72), this.edgeAoMat);
+    ao.rotation.x = -Math.PI / 2;
+    ao.position.set(0, 0.011, 0.46);
+    g.add(ao);
+    this.group.add(g);
+  }
+
+  private addFlameBillboard(x: number, y: number, z: number, scale = 0.26): void {
+    const g = new THREE.Group();
+    g.position.set(x, y, z);
+    const p1 = new THREE.Mesh(new THREE.PlaneGeometry(scale, scale * 1.45), this.flameMat);
+    const p2 = new THREE.Mesh(new THREE.PlaneGeometry(scale, scale * 1.45), this.flameMat);
+    p2.rotation.y = Math.PI / 2;
+    g.add(p1, p2);
+    this.group.add(g);
   }
 
   private addFriezeBand(x: number, y: number, z: number, length: number, rotY: number): void {
@@ -462,6 +542,55 @@ export class BathhouseWorld {
     // Sealed Future Wing Arches (Palaestra in Atrium SE & Laconicum in Caldarium NW)
     this.buildSealedWingArch(8.78, 0, 7.8, -Math.PI / 2, 'PALAESTRA');
     this.buildSealedWingArch(-7.12, 0, -15.2, Math.PI / 2, 'LACONICUM');
+
+    // Architectural Marble Baseboards + Floor-Wall Crevice AO across all 4 sunlit chambers!
+    // Atrium perimeter
+    this.addBaseboardAndAO(-5.0, 10.9, 7.6, Math.PI);
+    this.addBaseboardAndAO(5.0, 10.9, 7.6, Math.PI);
+    this.addBaseboardAndAO(-4.0, -4.75, 6.2, 0);
+    this.addBaseboardAndAO(4.6, -4.75, 7.6, 0);
+    this.addBaseboardAndAO(-8.75, 6.2, 9.0, Math.PI / 2);
+    this.addBaseboardAndAO(8.75, 6.2, 9.0, -Math.PI / 2);
+    // Frigidarium perimeter
+    this.addBaseboardAndAO(-15.0, -4.9, 11.6, 0);
+    this.addBaseboardAndAO(-15.0, 4.9, 11.6, Math.PI);
+    this.addBaseboardAndAO(-20.9, 0.0, 9.6, Math.PI / 2);
+    // Tepidarium perimeter
+    this.addBaseboardAndAO(15.0, 4.9, 11.6, Math.PI);
+    this.addBaseboardAndAO(11.8, -4.9, 5.2, 0);
+    this.addBaseboardAndAO(18.6, -4.9, 4.4, 0);
+    this.addBaseboardAndAO(20.9, 0.0, 9.6, -Math.PI / 2);
+    // Caldarium perimeter
+    this.addBaseboardAndAO(0.0, -17.4, 14.2, 0);
+    this.addBaseboardAndAO(-7.1, -11.25, 12.2, Math.PI / 2);
+    this.addBaseboardAndAO(7.1, -9.8, 9.2, -Math.PI / 2);
+
+    // Exterior Roman Terracotta Roof Eaves & Mediterranean Cypress silhouettes peeking above Atrium Compluvium skylight!
+    const roofTileMat = new THREE.MeshStandardMaterial({ color: 0x9b4528, roughness: 0.78, metalness: 0.04 });
+    const eaveY = 6.35;
+    const addEave = (w: number, d: number, x: number, z: number, rx: number, rz: number) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, 0.16, d), roofTileMat);
+      m.position.set(x, eaveY, z);
+      m.rotation.set(rx, 0, rz);
+      this.group.add(m);
+    };
+    addEave(6.8, 1.0, 0, 0.25, 0.36, 0);
+    addEave(6.8, 1.0, 0, 6.55, -0.36, 0);
+    addEave(1.0, 6.8, -3.15, 3.4, 0, -0.36);
+    addEave(1.0, 6.8, 3.15, 3.4, 0, 0.36);
+
+    const cypressMat = new THREE.MeshStandardMaterial({ color: 0x264427, roughness: 0.9 });
+    const cypressPos: Array<[number, number, number]> = [
+      [-6.5, 9.8, -2.5],
+      [6.8, 10.5, -1.8],
+      [-5.8, 9.2, 9.5],
+      [6.4, 10.0, 8.8],
+    ];
+    for (const [cx, cy, cz] of cypressPos) {
+      const tree = new THREE.Mesh(new THREE.ConeGeometry(1.1, 6.5, 9), cypressMat);
+      tree.position.set(cx, cy, cz);
+      this.group.add(tree);
+    }
   }
 
   private buildSealedWingArch(x: number, y: number, z: number, rotY: number, title: string): void {
@@ -703,13 +832,13 @@ export class BathhouseWorld {
       this.addBox(0.18, depth + 0.16, d + 0.2, rect.minX - 0.06, rect.floorY + depth * 0.5, cz, basinMat);
       this.addBox(0.18, depth + 0.16, d + 0.2, rect.maxX + 0.06, rect.floorY + depth * 0.5, cz, basinMat);
 
-      // Raised bevelled Carrara coping rim around the pool perimeter
+      // Raised bevelled wet-sheen marble coping rim around the pool perimeter
       const rimH = 0.12;
       const rimW = 0.28;
-      this.addBox(w + rimW * 2, rimH, rimW, cx, rimH * 0.5, rect.minZ - rimW * 0.4, M.polishedMarble);
-      this.addBox(w + rimW * 2, rimH, rimW, cx, rimH * 0.5, rect.maxZ + rimW * 0.4, M.polishedMarble);
-      this.addBox(rimW, rimH, d, rect.minX - rimW * 0.4, rimH * 0.5, cz, M.polishedMarble);
-      this.addBox(rimW, rimH, d, rect.maxX + rimW * 0.4, rimH * 0.5, cz, M.polishedMarble);
+      this.addBox(w + rimW * 2, rimH, rimW, cx, rimH * 0.5, rect.minZ - rimW * 0.4, M.wetMarble);
+      this.addBox(w + rimW * 2, rimH, rimW, cx, rimH * 0.5, rect.maxZ + rimW * 0.4, M.wetMarble);
+      this.addBox(rimW, rimH, d, rect.minX - rimW * 0.4, rimH * 0.5, cz, M.wetMarble);
+      this.addBox(rimW, rimH, d, rect.maxX + rimW * 0.4, rimH * 0.5, cz, M.wetMarble);
 
       // Recessed marble steps descending into the pool on stepSide
       for (let s = 0; s < 3; s++) {
@@ -1108,7 +1237,21 @@ export class BathhouseWorld {
     this.group.add(damper);
     this.damperLever = damper.getObjectByName('DamperLever') ?? undefined;
 
-    // 10. Iron Ember Braziers & Hanging Bronze Oil Lamps for rich warm ancient lighting!
+    // 10. Iron Ember Braziers & Hanging Bronze Oil Lamps + Dancing HDR Flames + Grounded Contact Shadows!
+    for (const [cx, cz] of COLUMN_POSITIONS) {
+      this.addContactShadow(cx, UPPER_Y, cz, 0.78, 0.78);
+    }
+    this.addContactShadow(3.55, UPPER_Y, 4.2, 0.62, 0.62); // Labrum wash basin
+    this.addContactShadow(6.2, UPPER_Y, 4.2, 0.95, 0.65);  // Atrium linen stand
+    this.addContactShadow(10.8, UPPER_Y, 3.6, 0.95, 0.65); // Tepidarium linen stand
+    for (const rack of CUBBY_RACKS) {
+      this.addContactShadow(rack.x + 0.18, UPPER_Y, rack.z, 0.62, 1.15);
+    }
+    for (const alc of OIL_ALCOVES) {
+      this.addContactShadow(alc.benchX, UPPER_Y, alc.benchZ, 1.25, 0.58);
+      this.addContactShadow(alc.x + 1.15, UPPER_Y, alc.z, 0.44, 0.44);
+    }
+
     const braziers: Array<[number, number]> = [
       [-6.8, -3.2],
       [7.4, 8.8],
@@ -1121,6 +1264,8 @@ export class BathhouseWorld {
       const br = this.assets.cloneModel('brazier_iron');
       br.position.set(bx, UPPER_Y, bz);
       this.group.add(br);
+      this.addContactShadow(bx, UPPER_Y, bz, 0.56, 0.56);
+      this.addFlameBillboard(bx, UPPER_Y + 1.18, bz, 0.34);
       this.colliders.push({ x: bx, z: bz, r: 0.36, yMin: -0.5, yMax: 1.4 });
     }
 
@@ -1144,9 +1289,21 @@ export class BathhouseWorld {
     lamp.position.set(x, ceilY, z);
     lamp.scale.setScalar(scale);
     this.group.add(lamp);
+    // Warm flickering flame halo at hanging lamp oil wick level
+    this.addFlameBillboard(x, ceilY - 0.96 * scale, z, 0.24 * scale);
   }
 
   private buildAtmosphericEffects(): void {
+    // 0. Atmospheric Rayleigh/Mie Mediterranean Sky Dome & Drifting Sunbeam Dust Motes!
+    this.skyDome = new MediterraneanSkyDome();
+    this.group.add(this.skyDome.mesh);
+
+    this.dustMotes = new SunlitDustMotes(150);
+    this.group.add(this.dustMotes.points);
+
+    // Subterranean furnace mouth glowing fire tongues
+    this.addFlameBillboard(0.0, SUB_Y + 0.92, -14.7, 0.65);
+
     // 1. Volumetric Clerestory Mediterranean Sun Shafts
     const addShaft = (x: number, y: number, z: number, rTop: number, rBot: number, len: number, rx: number, rz: number) => {
       const mat = createGodRayMaterial();
@@ -1471,31 +1628,38 @@ export class BathhouseWorld {
       }
     }
 
-    // 4. Sunlight diurnal shift across Dawn -> Noon -> Dusk!
+    // 4. Sunlight diurnal shift across Dawn -> Noon -> Dusk + Sky Dome + Dust Motes + Flames!
     const sunArc = phase === 'dawn' ? 0.14 : phase === 'dusk' ? 0.92 : 0.18 + dayProgress * 0.72;
     const elev = Math.sin(sunArc * Math.PI) * 20 + 7;
     const sunX = Math.cos(sunArc * Math.PI) * 18;
     this.sunLight.position.set(sunX, elev, 11);
 
+    this.flameMat.uniforms.uTime.value = time;
+    this.skyDome.update(time, this.sunLight.position, sunArc);
+    this.dustMotes.update(time, quality !== 'low');
+    for (const pr of this.pools.values()) {
+      pr.waterMat.uniforms.uSkyColor.value.copy(this.skyDome.material.uniforms.uZenithColor.value);
+    }
+
     if (sunArc < 0.25) {
       // Golden Mediterranean Dawn
-      this.sunLight.color.setRGB(1.0, 0.86, 0.64);
-      this.sunLight.intensity = 1.95;
-      this.hemiLight.intensity = 0.92;
+      this.sunLight.color.setRGB(1.0, 0.84, 0.58);
+      this.sunLight.intensity = 1.75;
+      this.hemiLight.intensity = 0.32;
     } else if (sunArc < 0.72) {
-      // Warm High Imperial Mediterranean Sun
-      this.sunLight.color.setRGB(1.0, 0.95, 0.84);
-      this.sunLight.intensity = 2.35;
-      this.hemiLight.intensity = 1.05;
+      // Crisp High Imperial Mediterranean Sun
+      this.sunLight.color.setRGB(1.0, 0.94, 0.82);
+      this.sunLight.intensity = 2.05;
+      this.hemiLight.intensity = 0.38;
     } else {
       // Crimson Dusk transitioning to flickering oil-lamp sanctuary
       const duskT = Math.min(1, (sunArc - 0.72) / 0.28);
-      this.sunLight.color.setRGB(1.0, 0.66 - duskT * 0.22, 0.45 - duskT * 0.18);
-      this.sunLight.intensity = 1.75 - duskT * 1.1;
-      this.hemiLight.intensity = 0.86 - duskT * 0.36;
+      this.sunLight.color.setRGB(1.0, 0.62 - duskT * 0.22, 0.40 - duskT * 0.16);
+      this.sunLight.intensity = 1.45 - duskT * 0.95;
+      this.hemiLight.intensity = 0.30 - duskT * 0.16;
     }
 
-    const rayOp = quality === 'low' ? 0.0 : (phase === 'dusk' ? 0.06 : 0.14) * (quality === 'medium' ? 0.75 : 1.0);
+    const rayOp = quality === 'low' ? 0.0 : (phase === 'dusk' ? 0.03 : 0.065) * (quality === 'medium' ? 0.78 : 1.0);
     for (const gm of this.godRayMats) {
       gm.uniforms.uTime.value = time;
       gm.uniforms.uColor.value.copy(this.sunLight.color);

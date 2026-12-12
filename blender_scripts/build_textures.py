@@ -201,6 +201,35 @@ def make_bronze_patina(size: int = 512):
     print("Generated roman_bronze PBR set")
 
 
+def make_contact_shadow(size: int = 128):
+    """Soft radial grounded ambient occlusion shadow decal for under NPCs, columns, benches, and props."""
+    y, x = np.mgrid[0:size, 0:size].astype(np.float32) / size - 0.5
+    r = np.sqrt(x * x + y * y) * 2.0
+    alpha = np.clip(1.0 - r, 0.0, 1.0)
+    alpha = np.power(alpha, 1.75) * 0.62
+    rgba = np.zeros((size, size, 4), dtype=np.uint8)
+    rgba[:, :, 0] = 16
+    rgba[:, :, 1] = 12
+    rgba[:, :, 2] = 9
+    rgba[:, :, 3] = np.clip(alpha * 255.0, 0, 255).astype(np.uint8)
+    Image.fromarray(rgba, mode="RGBA").save(os.path.join(OUT_DIR, "contact_shadow.png"), optimize=True)
+    print("Generated contact_shadow.png")
+
+
+def make_edge_ao(size: int = 128):
+    """Smooth wall-floor and wall-ceiling architectural crevice ambient occlusion strip."""
+    y, _ = np.mgrid[0:size, 0:size].astype(np.float32) / size
+    # Darkest at y=0 (wall crease), smoothly fading to transparent at y=1
+    alpha = np.power(np.clip(1.0 - y, 0.0, 1.0), 2.1) * 0.55
+    rgba = np.zeros((size, size, 4), dtype=np.uint8)
+    rgba[:, :, 0] = 18
+    rgba[:, :, 1] = 13
+    rgba[:, :, 2] = 9
+    rgba[:, :, 3] = np.clip(alpha * 255.0, 0, 255).astype(np.uint8)
+    Image.fromarray(rgba, mode="RGBA").save(os.path.join(OUT_DIR, "edge_ao.png"), optimize=True)
+    print("Generated edge_ao.png")
+
+
 def main():
     process_pbr_asset("pompeii_fresco_panel", "pompeii_fresco", (1024, 768),
                       normal_strength=1.4, rough_base=0.72, rough_var=0.22, wrap=False)
@@ -223,10 +252,26 @@ def main():
     process_pbr_asset("roman_cedar_wood", "cedar_wood", (1024, 1024),
                       normal_strength=2.8, rough_base=0.66, rough_var=0.24, wrap=True)
 
+    # Modern Photorealistic Character PBR Textures (Faces, Body Skin, Woven Wool/Linen, Lorica Armor)
+    process_pbr_asset("roman_face_citizen", "face_citizen", (512, 512),
+                      normal_strength=1.1, rough_base=0.46, rough_var=0.18, wrap=False)
+    process_pbr_asset("roman_face_elder", "face_elder", (512, 512),
+                      normal_strength=1.25, rough_base=0.50, rough_var=0.18, wrap=False)
+    process_pbr_asset("roman_face_merchant", "face_merchant", (512, 512),
+                      normal_strength=1.2, rough_base=0.48, rough_var=0.18, wrap=False)
+    process_pbr_asset("roman_skin_body", "skin_body", (512, 512),
+                      normal_strength=0.9, rough_base=0.44, rough_var=0.16, wrap=True)
+    process_pbr_asset("roman_wool_cloth", "wool_cloth", (512, 512),
+                      normal_strength=2.2, rough_base=0.86, rough_var=0.14, wrap=True)
+    process_pbr_asset("roman_lorica_armor", "lorica_armor", (512, 512),
+                      normal_strength=2.8, rough_base=0.34, rough_var=0.26, wrap=True)
+
     make_caustics(512)
     make_steam_puff(256)
     make_blood_decal(256)
     make_bronze_patina(512)
+    make_contact_shadow(128)
+    make_edge_ao(128)
     print("ALL PBR TEXTURES BUILT SUCCESSFULLY!")
 
 
