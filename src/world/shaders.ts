@@ -158,11 +158,11 @@ export function createGodRayMaterial(): THREE.ShaderMaterial {
 
       void main() {
         vec3 vDir = normalize(vViewPos);
-        float edge = pow(abs(dot(normalize(vNormalView), vDir)), 1.75);
-        float vFade = smoothstep(0.0, 0.26, vUv.y) * smoothstep(1.0, 0.14, vUv.y);
-        float dust = 0.80 + 0.20 * sin(vUv.y * 16.0 - uTime * 0.6 + vUv.x * 6.283);
+        float edge = pow(abs(dot(normalize(vNormalView), vDir)), 2.5);
+        float vFade = smoothstep(0.0, 0.28, vUv.y) * smoothstep(1.0, 0.16, vUv.y);
+        float dust = 0.82 + 0.18 * sin(vUv.y * 16.0 - uTime * 0.6 + vUv.x * 6.283);
         float a = edge * vFade * dust * uOpacity;
-        gl_FragColor = vec4(uColor * 1.25, a);
+        gl_FragColor = vec4(uColor * 1.05, a);
       }
     `,
   });

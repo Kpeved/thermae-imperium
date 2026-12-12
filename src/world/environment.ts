@@ -200,6 +200,23 @@ export class MediterraneanSkyDome {
   }
 }
 
+export function createSoftParticleTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 64;
+  const ctx = c.getContext('2d')!;
+  const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+  g.addColorStop(0.0, 'rgba(255,255,255,1.0)');
+  g.addColorStop(0.32, 'rgba(255,248,225,0.72)');
+  g.addColorStop(0.7, 'rgba(255,235,190,0.18)');
+  g.addColorStop(1.0, 'rgba(255,220,160,0.0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 64, 64);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 /**
  * Drifting golden sunlit dust motes dancing inside the Atrium & wing clerestory sunbeams.
  */
@@ -209,7 +226,7 @@ export class SunlitDustMotes {
   private basePos: Float32Array;
   private positions: Float32Array;
 
-  constructor(count = 160) {
+  constructor(count = 160, spriteTex?: THREE.Texture) {
     this.positions = new Float32Array(count * 3);
     this.basePos = new Float32Array(count * 3);
     this.phases = new Float32Array(count);
@@ -240,10 +257,12 @@ export class SunlitDustMotes {
     geo.setAttribute('position', new THREE.BufferAttribute(this.positions, 3));
 
     const mat = new THREE.PointsMaterial({
-      color: 0xffe9b5,
-      size: 0.055,
+      color: 0xffe6ad,
+      map: spriteTex ?? createSoftParticleTexture(),
+      size: 0.095,
       transparent: true,
-      opacity: 0.52,
+      opacity: 0.62,
+      alphaTest: 0.01,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });

@@ -92,32 +92,41 @@ class ThermaeGame {
     });
 
     this.renderer.setSize(window.innerWidth, window.innerHeight);
-    this.renderer.setPixelRatio(this.isSoftwareWebGL ? 0.75 : Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(this.isSoftwareWebGL ? 0.75 : Math.min(window.devicePixelRatio, 1.25));
     this.renderer.shadowMap.enabled = !this.isSoftwareWebGL;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 0.96;
+    this.renderer.toneMappingExposure = 1.08;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x7fb4dc);
-    this.scene.fog = new THREE.FogExp2(0xe2d2b8, 0.0045);
+    this.scene.fog = new THREE.FogExp2(0xe2d2b8, 0.0042);
 
-    // Modern HDR Image-Based Lighting (calibrated for rich shadow depth + crisp marble/bronze reflections!)
+    // Modern HDR Image-Based Lighting calibrated low enough that shadowed arches stay deeply dramatic while wet marble/bronze gleam!
     this.scene.environment = buildMediterraneanIBL(this.renderer);
-    this.scene.environmentIntensity = 0.56;
+    this.scene.environmentIntensity = 0.34;
 
     this.camera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerHeight, 0.08, 160);
     this.scene.add(this.camera);
 
-    // Modern Post-Processing Pipeline: High-threshold HDR Bloom (flames/embers/sparkles only!) + OutputPass + Filmic Grade
+    // Fast Modern Post-Processing Pipeline: Half-Resolution HDR Bloom (4x faster!) + OutputPass + Filmic Split-Tone Grade
     this.composer = new EffectComposer(this.renderer);
-    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.composer.setPixelRatio(this.renderer.getPixelRatio());
+    this.composer.setSize(window.innerWidth, window.innerHeight);
+    const renderPass = new RenderPass(this.scene, this.camera);
+    const origRender = renderPass.render.bind(renderPass);
+    renderPass.render = (r, wb, rb, dt, maskActive) => {
+      origRender(r, wb, rb, dt, maskActive);
+      this.sceneDrawCalls = r.info.render.calls;
+      this.sceneTriangles = r.info.render.triangles;
+    };
+    this.composer.addPass(renderPass);
     this.bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(window.innerWidth, window.innerHeight),
-      0.24, // selective crisp bloom strength
-      0.42, // tight warm halo radius
-      1.22  // HDR-only threshold so sunlit marble walls NEVER bloom into white haze!
+      new THREE.Vector2(Math.max(1, Math.floor(window.innerWidth / 2)), Math.max(1, Math.floor(window.innerHeight / 2))),
+      0.28, // crisp selective HDR flame/water-glint bloom
+      0.45, // soft warm halo radius
+      1.12  // HDR-only threshold so sunlit marble stays razor-sharp!
     );
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(new OutputPass());
@@ -137,6 +146,7 @@ class ThermaeGame {
     if (this.isSoftwareWebGL) {
       this.sim.graphicsQuality = 'medium';
       this.world.sunLight.castShadow = false;
+      this.world.furnaceLight.castShadow = false;
       const sel = document.getElementById('select-quality') as HTMLSelectElement | null;
       if (sel) sel.value = 'medium';
     }
@@ -198,7 +208,7 @@ class ThermaeGame {
     this.camera.lookAt(0, 1.4, -2.5);
     this.npcs.spawnNpc('gaius', 6.4, GAIUS_DAIS.topY, -2.4);
 
-    // Expose safe read/camera helper for live visual verification
+    // Expose safe read/camera helper for live visual verification & benchmarking
     (window as unknown as Record<string, unknown>).__THERMAE__ = {
       startNewGame: () => this.startSession(createDefaultSave(), false),
       teleport: (x: number, y: number, z: number, yaw = 0, pitch = -0.08) => {
@@ -209,6 +219,7 @@ class ThermaeGame {
           y < -1.5 ? 'praefurnium' : x < -9 ? 'frigidarium' : x > 9 ? 'tepidarium' : z < -5 ? 'caldarium' : 'atrium';
       },
       openGates: () => this.openBathhouseGates(),
+      setQuality: (q: GraphicsQuality, forceShadows = false) => this.applyGraphicsQuality(q, forceShadows),
       getState: () => ({
         day: this.sim.day,
         phase: this.sim.phase,
@@ -218,14 +229,23 @@ class ThermaeGame {
         caldariumTemp: Math.round(this.world.climates.caldarium.temperature),
         npcCount: this.npcs.npcs.length,
         softwareWebGL: this.isSoftwareWebGL,
+        quality: this.sim.graphicsQuality,
+        pixelRatio: this.renderer.getPixelRatio(),
+        shadowEnabled: this.renderer.shadowMap.enabled && this.world.sunLight.castShadow,
+        drawCalls: this.sceneDrawCalls || this.renderer.info.render.calls,
+        triangles: this.sceneTriangles || this.renderer.info.render.triangles,
+        renderMs: Math.round(this.lastRenderMs * 10) / 10,
       }),
     };
 
     window.addEventListener('resize', () => {
-      this.camera.aspect = window.innerWidth / window.innerHeight;
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      this.camera.aspect = w / h;
       this.camera.updateProjectionMatrix();
-      this.renderer.setSize(window.innerWidth, window.innerHeight);
-      this.composer.setSize(window.innerWidth, window.innerHeight);
+      this.renderer.setSize(w, h);
+      this.composer.setSize(w, h);
+      this.bloomPass.setSize(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2)));
     });
 
     this.clock.start();
@@ -702,21 +722,38 @@ class ThermaeGame {
     }
   }
 
-  private applyGraphicsQuality(q: GraphicsQuality): void {
+  private applyGraphicsQuality(q: GraphicsQuality, forceShadows = false): void {
     this.sim.graphicsQuality = q;
-    const allowShadows = !this.isSoftwareWebGL && q !== 'low';
+    const allowShadows = (forceShadows || !this.isSoftwareWebGL) && q !== 'low';
+    let pr = 1.0;
+    let shadowSize = 2048;
+
     if (q === 'high') {
-      this.renderer.setPixelRatio(this.isSoftwareWebGL ? 0.75 : Math.min(window.devicePixelRatio, 2));
-      this.renderer.shadowMap.enabled = allowShadows;
-      this.world.sunLight.castShadow = allowShadows;
+      pr = this.isSoftwareWebGL && !forceShadows ? 0.85 : Math.min(window.devicePixelRatio, 1.25);
+      shadowSize = 2048;
     } else if (q === 'medium') {
-      this.renderer.setPixelRatio(this.isSoftwareWebGL ? 0.75 : Math.min(window.devicePixelRatio, 1.5));
-      this.renderer.shadowMap.enabled = allowShadows;
-      this.world.sunLight.castShadow = allowShadows;
+      pr = this.isSoftwareWebGL && !forceShadows ? 0.75 : Math.min(window.devicePixelRatio, 1.0);
+      shadowSize = 1024;
     } else {
-      this.renderer.setPixelRatio(this.isSoftwareWebGL ? 0.65 : 1);
-      this.renderer.shadowMap.enabled = false;
-      this.world.sunLight.castShadow = false;
+      pr = this.isSoftwareWebGL ? 0.65 : 0.9;
+      shadowSize = 512;
+    }
+
+    this.renderer.setPixelRatio(pr);
+    this.composer.setPixelRatio(pr);
+    this.composer.setSize(window.innerWidth, window.innerHeight);
+    this.bloomPass.setSize(
+      Math.max(1, Math.floor(window.innerWidth / 2)),
+      Math.max(1, Math.floor(window.innerHeight / 2))
+    );
+
+    this.renderer.shadowMap.enabled = allowShadows;
+    this.world.sunLight.castShadow = allowShadows;
+    this.world.furnaceLight.castShadow = allowShadows;
+    if (allowShadows && this.world.sunLight.shadow.mapSize.x !== shadowSize) {
+      this.world.sunLight.shadow.mapSize.set(shadowSize, shadowSize);
+      this.world.sunLight.shadow.map?.dispose();
+      this.world.sunLight.shadow.map = null;
     }
   }
 
@@ -1640,38 +1677,37 @@ class ThermaeGame {
     this.npcs.spawnNpc(role, (Math.random() - 0.5) * 1.1, 0, 10.2);
   }
 
-  private slowFrameCount = 0;
+  private lastRenderMs = 0;
+  private sceneDrawCalls = 0;
+  private sceneTriangles = 0;
+  private readonly fogColorSub = new THREE.Color(0x160c08);
+  private readonly fogColorSteam = new THREE.Color(0xe5d3bc);
+  private readonly fogColorDay = new THREE.Color(0xdfd0b8);
+  private readonly titleFocus = new THREE.Vector3(0, 0, 2.5);
 
-  private renderAndSchedule(idleDelayMs = 110): void {
+  private renderAndSchedule(idleDelayMs = 90): void {
     const t0 = performance.now();
     const isSub = this.started && (this.player.roomId === 'praefurnium' || this.player.roomId === 'tunnel');
     if (this.filmicPass) {
       this.filmicPass.uniforms.uTime.value = this.elapsed;
       this.filmicPass.uniforms.uSubterranean.value = isSub ? 1.0 : 0.0;
-      this.filmicPass.uniforms.uVignette.value = isSub ? 0.42 : 0.24;
+      this.filmicPass.uniforms.uVignette.value = isSub ? 0.44 : 0.24;
     }
-    this.scene.environmentIntensity = isSub ? 0.24 : 0.56;
+    this.scene.environmentIntensity = isSub ? 0.12 : 0.34;
 
-    if (this.sim.graphicsQuality !== 'low' && this.composer) {
-      this.bloomPass.strength = isSub ? 0.42 : 0.24;
+    if (this.sim.graphicsQuality === 'high' && this.composer) {
+      this.bloomPass.strength = isSub ? 0.48 : 0.28;
       this.composer.render();
     } else {
       this.renderer.render(this.scene, this.camera);
+      this.sceneDrawCalls = this.renderer.info.render.calls;
+      this.sceneTriangles = this.renderer.info.render.triangles;
     }
-    const renderMs = performance.now() - t0;
+    this.lastRenderMs = performance.now() - t0;
 
-    if (!this.isSoftwareWebGL && renderMs > 45) {
-      this.slowFrameCount++;
-      if (this.slowFrameCount >= 2) {
-        this.isSoftwareWebGL = true;
-        this.renderer.setPixelRatio(0.75);
-        this.renderer.shadowMap.enabled = false;
-        this.world.sunLight.castShadow = false;
-      }
-    }
-
-    if (this.isSoftwareWebGL || renderMs > 45) {
-      const pauseMs = Math.max(idleDelayMs, Math.min(280, Math.round(renderMs * 1.1)));
+    // On real hardware GPUs, ALWAYS run full native requestAnimationFrame (60–120 FPS) with zero throttling!
+    if (this.isSoftwareWebGL) {
+      const pauseMs = Math.max(idleDelayMs, Math.min(220, Math.round(this.lastRenderMs * 0.85)));
       window.setTimeout(() => requestAnimationFrame(this.loop), pauseMs);
     } else {
       requestAnimationFrame(this.loop);
@@ -1688,8 +1724,8 @@ class ThermaeGame {
       this.camera.position.y = 2.4 + Math.cos(this.elapsed * 0.2) * 0.25;
       this.camera.position.z = 8.8;
       this.camera.lookAt(0, 1.35, -1.5);
-      this.world.update(dt, this.elapsed, 0.45, 0.25, 'open', this.sim.graphicsQuality);
-      this.renderAndSchedule(240);
+      this.world.update(dt, this.elapsed, 0.45, 0.25, 'open', this.sim.graphicsQuality, this.titleFocus, 'atrium');
+      this.renderAndSchedule(180);
       return;
     }
 
@@ -1715,29 +1751,31 @@ class ThermaeGame {
         this.player.activeAction = null;
       }
 
-      // 3. Update 3D World Shaders, Lighting, Steam & Doors
+      // 3. Update 3D World Shaders, Tight Tracking Shadows, Level Culling, Steam & Doors
       this.world.update(
         dt,
         this.elapsed,
         this.sim.furnaceHeat,
         this.sim.getDayProgress(),
         this.sim.phase,
-        this.sim.graphicsQuality
+        this.sim.graphicsQuality,
+        this.player.position,
+        this.player.roomId
       );
 
       // 4. Update Dynamic Fog & Subterranean Contrast (Bright Sunlit Marble Above vs Gritty Dark Brick Below!)
       const fog = this.scene.fog as THREE.FogExp2;
       if (this.player.roomId === 'praefurnium' || this.player.roomId === 'tunnel') {
-        fog.color.lerp(new THREE.Color(0x1b110c), dt * 4);
-        fog.density += (0.036 - fog.density) * dt * 4;
-        this.world.hemiLight.intensity *= 0.28;
+        fog.color.lerp(this.fogColorSub, dt * 4);
+        fog.density += (0.042 - fog.density) * dt * 4;
+        this.world.hemiLight.intensity *= 0.22;
       } else if (this.player.roomId === 'caldarium') {
         const steam = this.world.climates.caldarium.steamDensity;
-        fog.color.lerp(new THREE.Color(0xe8d8c2), dt * 3);
-        fog.density += (0.016 + steam * 0.036 - fog.density) * dt * 3;
+        fog.color.lerp(this.fogColorSteam, dt * 3);
+        fog.density += (0.015 + steam * 0.034 - fog.density) * dt * 3;
       } else {
-        fog.color.lerp(new THREE.Color(0xe8d8be), dt * 3);
-        fog.density += (0.0065 - fog.density) * dt * 3;
+        fog.color.lerp(this.fogColorDay, dt * 3);
+        fog.density += (0.0048 - fog.density) * dt * 3;
       }
 
       // 5. Update NPC AI, Witness Perception & Watch Patrols
@@ -1792,7 +1830,7 @@ class ThermaeGame {
       });
     }
 
-    this.renderAndSchedule(this.paused ? 260 : 110);
+    this.renderAndSchedule(this.paused ? 200 : 90);
   };
 }
 

@@ -1,24 +1,29 @@
 import * as THREE from 'three';
 import { GLTFLoader, GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
+import {
+  applyRomanArchitecturalLighting,
+  createSharedLightingUniforms,
+  RomanLightingUniforms,
+} from '../world/lightingShader';
 
 export interface PbrMaterialSet {
   travertine: THREE.MeshStandardMaterial;
   travertineFine: THREE.MeshStandardMaterial;
   travertineMolding: THREE.MeshStandardMaterial;
   pompeiiFresco: THREE.MeshStandardMaterial;
-  mosaicNeptune: THREE.MeshPhysicalMaterial;
-  mosaicGeometric: THREE.MeshPhysicalMaterial;
+  mosaicNeptune: THREE.MeshStandardMaterial;
+  mosaicGeometric: THREE.MeshStandardMaterial;
   marbleFrieze: THREE.MeshStandardMaterial;
   sootBrick: THREE.MeshStandardMaterial;
-  poolMarble: THREE.MeshPhysicalMaterial;
-  wetMarble: THREE.MeshPhysicalMaterial;
+  poolMarble: THREE.MeshStandardMaterial;
+  wetMarble: THREE.MeshStandardMaterial;
   cofferedCeiling: THREE.MeshStandardMaterial;
-  opusSectile: THREE.MeshPhysicalMaterial;
+  opusSectile: THREE.MeshStandardMaterial;
   cedarWood: THREE.MeshStandardMaterial;
   antiqueBronze: THREE.MeshStandardMaterial;
   forgedIron: THREE.MeshStandardMaterial;
-  polishedMarble: THREE.MeshPhysicalMaterial;
+  polishedMarble: THREE.MeshStandardMaterial;
   emberGlow: THREE.MeshStandardMaterial;
 }
 
@@ -76,6 +81,7 @@ export type AnyModelName = ArchModelName | PropModelName | CharModelName;
 
 export class AssetBank {
   public materials!: PbrMaterialSet;
+  public lightingUniforms!: RomanLightingUniforms;
   public causticsTex!: THREE.Texture;
   public steamPuffTex!: THREE.Texture;
   public bloodDecalTex!: THREE.Texture;
@@ -111,113 +117,7 @@ export class AssetBank {
       return tex;
     };
 
-    const makeStdPbr = async (
-      prefix: string,
-      opts: {
-        repeatX?: number;
-        repeatY?: number;
-        roughness?: number;
-        metalness?: number;
-        normalScale?: number;
-        color?: number;
-        clamp?: boolean;
-        envMapIntensity?: number;
-      } = {}
-    ): Promise<THREE.MeshStandardMaterial> => {
-      const rx = opts.repeatX ?? 1;
-      const ry = opts.repeatY ?? 1;
-      const [map, normalMap, roughnessMap] = await Promise.all([
-        loadTex(`${prefix}_albedo.jpg`, true, rx, ry),
-        loadTex(`${prefix}_normal.jpg`, false, rx, ry),
-        loadTex(`${prefix}_roughness.jpg`, false, rx, ry),
-      ]);
-      if (opts.clamp) {
-        for (const t of [map, normalMap, roughnessMap]) {
-          t.wrapS = THREE.ClampToEdgeWrapping;
-          t.wrapT = THREE.ClampToEdgeWrapping;
-        }
-      }
-      bump(`Preparing ${prefix.replace('_', ' ')} stonework…`);
-      return new THREE.MeshStandardMaterial({
-        color: opts.color ?? 0xffffff,
-        map,
-        normalMap,
-        normalScale: new THREE.Vector2(opts.normalScale ?? 1.0, opts.normalScale ?? 1.0),
-        roughnessMap,
-        roughness: opts.roughness ?? 1.0,
-        metalness: opts.metalness ?? 0.0,
-        envMapIntensity: opts.envMapIntensity ?? 0.95,
-      });
-    };
-
-    const makePhysPbr = async (
-      prefix: string,
-      opts: {
-        repeatX?: number;
-        repeatY?: number;
-        roughness?: number;
-        normalScale?: number;
-        color?: number;
-        clamp?: boolean;
-        clearcoat?: number;
-        clearcoatRoughness?: number;
-        envMapIntensity?: number;
-      } = {}
-    ): Promise<THREE.MeshPhysicalMaterial> => {
-      const rx = opts.repeatX ?? 1;
-      const ry = opts.repeatY ?? 1;
-      const [map, normalMap, roughnessMap] = await Promise.all([
-        loadTex(`${prefix}_albedo.jpg`, true, rx, ry),
-        loadTex(`${prefix}_normal.jpg`, false, rx, ry),
-        loadTex(`${prefix}_roughness.jpg`, false, rx, ry),
-      ]);
-      if (opts.clamp) {
-        for (const t of [map, normalMap, roughnessMap]) {
-          t.wrapS = THREE.ClampToEdgeWrapping;
-          t.wrapT = THREE.ClampToEdgeWrapping;
-        }
-      }
-      bump(`Polishing ${prefix.replace('_', ' ')} marble…`);
-      return new THREE.MeshPhysicalMaterial({
-        color: opts.color ?? 0xffffff,
-        map,
-        normalMap,
-        normalScale: new THREE.Vector2(opts.normalScale ?? 1.0, opts.normalScale ?? 1.0),
-        roughnessMap,
-        roughness: opts.roughness ?? 0.78,
-        metalness: 0.02,
-        clearcoat: opts.clearcoat ?? 0.35,
-        clearcoatRoughness: opts.clearcoatRoughness ?? 0.25,
-        envMapIntensity: opts.envMapIntensity ?? 1.15,
-      });
-    };
-
-    const [
-      travertine,
-      pompeiiFresco,
-      mosaicNeptune,
-      mosaicGeometric,
-      marbleFrieze,
-      sootBrick,
-      poolMarble,
-      cofferedCeiling,
-      opusSectile,
-      cedarWood,
-      antiqueBronze,
-    ] = await Promise.all([
-      makeStdPbr('travertine', { repeatX: 2, repeatY: 2, normalScale: 1.2, envMapIntensity: 0.85 }),
-      makeStdPbr('pompeii_fresco', { clamp: true, normalScale: 0.75, envMapIntensity: 0.7 }),
-      makePhysPbr('mosaic_neptune', { clamp: true, normalScale: 1.25, clearcoat: 0.38, clearcoatRoughness: 0.28 }),
-      makePhysPbr('mosaic_geometric', { repeatX: 3, repeatY: 3, normalScale: 1.2, clearcoat: 0.34, clearcoatRoughness: 0.3 }),
-      makeStdPbr('marble_frieze', { repeatX: 3, repeatY: 1, normalScale: 1.5, envMapIntensity: 0.9 }),
-      makeStdPbr('soot_brick', { repeatX: 2, repeatY: 2, normalScale: 1.45, envMapIntensity: 0.55 }),
-      makePhysPbr('pool_marble', { repeatX: 2, repeatY: 2, normalScale: 0.9, roughness: 0.45, clearcoat: 0.78, clearcoatRoughness: 0.14, envMapIntensity: 1.35 }),
-      makeStdPbr('coffered_ceiling', { repeatX: 3, repeatY: 2, normalScale: 1.4, envMapIntensity: 0.72 }),
-      makePhysPbr('opus_sectile', { repeatX: 4, repeatY: 4, normalScale: 0.95, roughness: 0.58, clearcoat: 0.48, clearcoatRoughness: 0.22, envMapIntensity: 1.25 }),
-      makeStdPbr('cedar_wood', { repeatX: 1, repeatY: 1, normalScale: 1.1, envMapIntensity: 0.85 }),
-      makeStdPbr('roman_bronze', { repeatX: 1, repeatY: 1, metalness: 0.88, roughness: 0.52, normalScale: 0.95, envMapIntensity: 1.55 }),
-    ]);
-
+    // Load utility textures first so causticsTex is ready for lightingUniforms!
     const [causticsTex, steamPuffTex, bloodDecalTex, contactShadowTex, edgeAoTex] = await Promise.all([
       loadTex('caustics_tile.png', false, 1, 1),
       loadTex('steam_puff.png', true, 1, 1),
@@ -234,59 +134,160 @@ export class AssetBank {
     this.bloodDecalTex = bloodDecalTex;
     this.contactShadowTex = contactShadowTex;
     this.edgeAoTex = edgeAoTex;
-    bump('Loaded optical water & steam shaders…');
-    bump('Loaded contact shadows & edge AO…');
-    bump('Calibrating Imperial HDR metals…');
+    this.lightingUniforms = createSharedLightingUniforms(causticsTex);
+    bump('Loaded optical water caustics & steam shaders…');
+    bump('Loaded grounded contact shadows & edge AO…');
 
-    const travertineFine = travertine.clone();
-    if (travertine.map) {
-      travertineFine.map = travertine.map.clone();
-      travertineFine.map.repeat.set(1, 1);
-      travertineFine.map.needsUpdate = true;
+    const makeArchPbr = async (
+      prefix: string,
+      opts: {
+        repeatX?: number;
+        repeatY?: number;
+        roughness?: number;
+        metalness?: number;
+        normalScale?: number;
+        color?: number;
+        clamp?: boolean;
+        envMapIntensity?: number;
+        wetFloor?: boolean;
+        receiveCaustics?: boolean;
+        isSubterranean?: boolean;
+      } = {}
+    ): Promise<THREE.MeshStandardMaterial> => {
+      const rx = opts.repeatX ?? 1;
+      const ry = opts.repeatY ?? 1;
+      const [map, normalMap, roughnessMap] = await Promise.all([
+        loadTex(`${prefix}_albedo.jpg`, true, rx, ry),
+        loadTex(`${prefix}_normal.jpg`, false, rx, ry),
+        loadTex(`${prefix}_roughness.jpg`, false, rx, ry),
+      ]);
+      if (opts.clamp) {
+        for (const t of [map, normalMap, roughnessMap]) {
+          t.wrapS = THREE.ClampToEdgeWrapping;
+          t.wrapT = THREE.ClampToEdgeWrapping;
+        }
+      }
+      bump(`Preparing ${prefix.replace('_', ' ')} stonework…`);
+      const mat = new THREE.MeshStandardMaterial({
+        color: opts.color ?? 0xffffff,
+        map,
+        normalMap,
+        normalScale: new THREE.Vector2(opts.normalScale ?? 1.0, opts.normalScale ?? 1.0),
+        roughnessMap,
+        roughness: opts.roughness ?? 1.0,
+        metalness: opts.metalness ?? 0.0,
+        envMapIntensity: opts.envMapIntensity ?? 0.72,
+      });
+      return applyRomanArchitecturalLighting(mat, this.lightingUniforms, {
+        wetFloor: opts.wetFloor,
+        receiveCaustics: opts.receiveCaustics,
+        isSubterranean: opts.isSubterranean,
+      });
+    };
+
+    const [
+      travertine,
+      pompeiiFresco,
+      mosaicNeptune,
+      mosaicGeometric,
+      marbleFrieze,
+      sootBrick,
+      poolMarble,
+      cofferedCeiling,
+      opusSectile,
+      cedarWood,
+      antiqueBronze,
+    ] = await Promise.all([
+      makeArchPbr('travertine', { repeatX: 2, repeatY: 2, normalScale: 1.25, envMapIntensity: 0.65 }),
+      makeArchPbr('pompeii_fresco', { clamp: true, normalScale: 0.85, envMapIntensity: 0.55 }),
+      makeArchPbr('mosaic_neptune', { clamp: true, normalScale: 1.2, roughness: 0.52, envMapIntensity: 0.95, wetFloor: true }),
+      makeArchPbr('mosaic_geometric', { repeatX: 3, repeatY: 3, normalScale: 1.15, roughness: 0.58, envMapIntensity: 0.9, wetFloor: true }),
+      makeArchPbr('marble_frieze', { repeatX: 3, repeatY: 1, normalScale: 1.55, envMapIntensity: 0.7 }),
+      makeArchPbr('soot_brick', { repeatX: 2, repeatY: 2, normalScale: 1.5, envMapIntensity: 0.4, receiveCaustics: false, isSubterranean: true }),
+      makeArchPbr('pool_marble', { repeatX: 2, repeatY: 2, normalScale: 0.95, roughness: 0.34, envMapIntensity: 1.15, wetFloor: true }),
+      makeArchPbr('coffered_ceiling', { repeatX: 3, repeatY: 2, normalScale: 1.45, envMapIntensity: 0.55 }),
+      makeArchPbr('opus_sectile', { repeatX: 4, repeatY: 4, normalScale: 0.95, roughness: 0.46, envMapIntensity: 1.05, wetFloor: true }),
+      makeArchPbr('cedar_wood', { repeatX: 1, repeatY: 1, normalScale: 1.1, envMapIntensity: 0.65, receiveCaustics: false }),
+      makeArchPbr('roman_bronze', { repeatX: 1, repeatY: 1, metalness: 0.88, roughness: 0.42, normalScale: 0.95, envMapIntensity: 1.45 }),
+    ]);
+
+    bump('Calibrating Imperial HDR metals & wet marble…');
+
+    const travertineFine = applyRomanArchitecturalLighting(
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        map: travertine.map?.clone(),
+        normalMap: travertine.normalMap?.clone(),
+        normalScale: new THREE.Vector2(1.15, 1.15),
+        roughnessMap: travertine.roughnessMap?.clone(),
+        roughness: 0.88,
+        envMapIntensity: 0.7,
+      }),
+      this.lightingUniforms
+    );
+    for (const t of [travertineFine.map, travertineFine.normalMap, travertineFine.roughnessMap]) {
+      if (t) {
+        t.repeat.set(1, 1);
+        t.needsUpdate = true;
+      }
     }
 
-    const travertineMolding = travertineFine.clone();
-    travertineMolding.color = new THREE.Color(0xdccbb0);
-    travertineMolding.roughness = 0.55;
+    const travertineMolding = applyRomanArchitecturalLighting(
+      new THREE.MeshStandardMaterial({
+        color: 0xdccbb0,
+        map: travertineFine.map,
+        normalMap: travertineFine.normalMap,
+        normalScale: new THREE.Vector2(1.0, 1.0),
+        roughness: 0.58,
+        envMapIntensity: 0.68,
+      }),
+      this.lightingUniforms
+    );
 
-    const forgedIron = new THREE.MeshStandardMaterial({
-      color: 0x3b3632,
-      roughness: 0.52,
-      metalness: 0.84,
-      normalMap: antiqueBronze.normalMap,
-      normalScale: new THREE.Vector2(0.8, 0.8),
-      envMapIntensity: 1.4,
-    });
+    const forgedIron = applyRomanArchitecturalLighting(
+      new THREE.MeshStandardMaterial({
+        color: 0x3b3632,
+        roughness: 0.48,
+        metalness: 0.86,
+        normalMap: antiqueBronze.normalMap,
+        normalScale: new THREE.Vector2(0.8, 0.8),
+        envMapIntensity: 1.35,
+      }),
+      this.lightingUniforms,
+      { receiveCaustics: false }
+    );
 
-    const polishedMarble = new THREE.MeshPhysicalMaterial({
-      color: 0xf6efe2,
-      map: travertine.map,
-      normalMap: travertine.normalMap,
-      normalScale: new THREE.Vector2(0.35, 0.35),
-      roughness: 0.28,
-      metalness: 0.02,
-      clearcoat: 0.42,
-      clearcoatRoughness: 0.2,
-      envMapIntensity: 1.25,
-    });
+    const polishedMarble = applyRomanArchitecturalLighting(
+      new THREE.MeshStandardMaterial({
+        color: 0xf4ede0,
+        map: travertineFine.map,
+        normalMap: travertineFine.normalMap,
+        normalScale: new THREE.Vector2(0.4, 0.4),
+        roughness: 0.24,
+        metalness: 0.04,
+        envMapIntensity: 1.1,
+      }),
+      this.lightingUniforms
+    );
 
-    // Darkened wet-sheen marble along waterlines & pool coping edges!
-    const wetMarble = new THREE.MeshPhysicalMaterial({
-      color: 0xc2baa9,
-      map: travertine.map,
-      normalMap: travertine.normalMap,
-      normalScale: new THREE.Vector2(0.42, 0.42),
-      roughness: 0.16,
-      metalness: 0.04,
-      clearcoat: 0.9,
-      clearcoatRoughness: 0.08,
-      envMapIntensity: 1.5,
-    });
+    // Darkened glistening wet marble along waterlines & pool coping rims (fast MeshStandardMaterial!)
+    const wetMarble = applyRomanArchitecturalLighting(
+      new THREE.MeshStandardMaterial({
+        color: 0xbcb3a0,
+        map: travertineFine.map,
+        normalMap: travertineFine.normalMap,
+        normalScale: new THREE.Vector2(0.45, 0.45),
+        roughness: 0.11,
+        metalness: 0.08,
+        envMapIntensity: 1.45,
+      }),
+      this.lightingUniforms
+    );
 
     const emberGlow = new THREE.MeshStandardMaterial({
       color: 0x2c1108,
       emissive: new THREE.Color(0xff520a),
-      emissiveIntensity: 4.2,
+      emissiveIntensity: 4.5,
       roughness: 0.92,
     });
 
@@ -317,7 +318,13 @@ export class AssetBank {
         slice.map(async (name) => {
           try {
             const gltf = await this.gltfLoader.loadAsync(`./assets/models/${name}.glb`);
-            const shouldCast = name === 'column_corinthian' || name === 'arch_colonnade';
+            // Cast shadows cleanly on columns, arches, statues, benches, and characters!
+            const shouldCast =
+              name === 'column_corinthian' ||
+              name === 'arch_colonnade' ||
+              name === 'statue_classical' ||
+              name === 'brazier_iron' ||
+              name === 'hypocaust_pilae';
             this.enhanceGltfMaterials(gltf.scene, name.startsWith('char_'), shouldCast);
             this.gltfCache.set(name, gltf);
           } catch (err) {
@@ -340,43 +347,21 @@ export class AssetBank {
       const mName = (mat.name || '').toLowerCase();
 
       if (isCharacter) {
-        // Elevate character materials with modern PBR skin clearcoat (warm bathhouse sheen) & cloth wool sheen!
-        mat.envMapIntensity = 1.05;
-        if (mName.includes('skin') || mName.includes('face')) {
-          const phys = new THREE.MeshPhysicalMaterial({
-            color: mat.color,
-            map: mat.map,
-            normalMap: mat.normalMap,
-            normalScale: mat.normalScale,
-            roughnessMap: mat.roughnessMap,
-            roughness: Math.min(0.62, mat.roughness),
-            metalness: 0.0,
-            clearcoat: 0.14,
-            clearcoatRoughness: 0.42,
-            sheen: 0.18,
-            sheenColor: new THREE.Color(0xdc8868),
-            sheenRoughness: 0.75,
-            envMapIntensity: 0.9,
-          });
-          obj.material = phys;
-        } else if (mName.includes('cloth') || mName.includes('toga') || mName.includes('tunic') || mName.includes('wrap') || mName.includes('apron') || mName.includes('mantle') || mName.includes('stripe')) {
-          const phys = new THREE.MeshPhysicalMaterial({
-            color: mat.color,
-            map: mat.map,
-            normalMap: mat.normalMap,
-            normalScale: mat.normalScale,
-            roughnessMap: mat.roughnessMap,
-            roughness: Math.max(0.72, mat.roughness),
-            metalness: 0.0,
-            sheen: 0.62,
-            sheenColor: new THREE.Color(0xf6efe2),
-            sheenRoughness: 0.85,
-            envMapIntensity: 0.78,
-          });
-          obj.material = phys;
-        } else if (mName.includes('lorica') || mName.includes('bronze') || mName.includes('gold') || mName.includes('steel') || mName.includes('helmet') || mName.includes('greave')) {
-          mat.envMapIntensity = 1.6;
+        // Fast MeshStandardMaterial with localized firelight, pool caustics & warm skin wrap!
+        const isSkin = mName.includes('skin') || mName.includes('face');
+        if (mName.includes('lorica') || mName.includes('bronze') || mName.includes('gold') || mName.includes('steel') || mName.includes('helmet') || mName.includes('greave')) {
+          mat.envMapIntensity = 1.55;
+        } else if (isSkin) {
+          mat.roughness = Math.min(0.62, Math.max(0.42, mat.roughness));
+          mat.envMapIntensity = 0.68;
+        } else {
+          mat.envMapIntensity = 0.58;
         }
+        applyRomanArchitecturalLighting(mat, this.lightingUniforms, {
+          isCharacter: true,
+          isSkin,
+          receiveCaustics: true,
+        });
         return;
       }
 
@@ -395,7 +380,7 @@ export class AssetBank {
       } else if (mName.includes('ember')) {
         obj.material = this.materials.emberGlow;
       } else if (mName.includes('steel') || mName.includes('gold')) {
-        mat.envMapIntensity = 1.6;
+        mat.envMapIntensity = 1.55;
       }
     });
   }
@@ -440,12 +425,15 @@ export class AssetBank {
     };
   }
 
-  public makeTiledMaterial<T extends THREE.MeshStandardMaterial>(
-    base: T,
+  public makeTiledMaterial(
+    base: THREE.MeshStandardMaterial,
     repeatX: number,
     repeatY: number
-  ): T {
-    const mat = base.clone() as T;
+  ): THREE.MeshStandardMaterial {
+    const mat = base.clone();
+    // Preserve custom GLSL architectural GI shader injection on cloned tiled materials!
+    mat.onBeforeCompile = base.onBeforeCompile;
+    mat.customProgramCacheKey = base.customProgramCacheKey;
     if (base.map) {
       mat.map = base.map.clone();
       mat.map.repeat.set(repeatX, repeatY);
