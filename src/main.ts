@@ -4,6 +4,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
 import './styles.css';
 import { AssetBank } from './core/assets';
 import { SoundEngine } from './core/audio';
@@ -17,10 +18,10 @@ import {
 } from './core/save';
 import { BeltItem, GraphicsQuality, ServusOrder } from './types';
 import { BathhouseWorld, WorldInteractable } from './world/bathhouse';
-import { GAIUS_DAIS, POOLS, SUB_Y } from './world/blueprint';
+import { GAIUS_DAIS, getRoomAt, POOLS, SUB_Y } from './world/blueprint';
 import { buildMediterraneanIBL } from './world/environment';
 import { RomanFilmicShader } from './world/shaders';
-import { NpcManager, RomanNpc } from './systems/npcs';
+import { NAV_NODES, NpcManager, RomanNpc } from './systems/npcs';
 import { PlayerController } from './systems/player';
 import { BathhouseSimulation } from './systems/simulation';
 import { GameHud } from './ui/hud';
@@ -59,6 +60,17 @@ class ThermaeGame {
   private holdInteractDown = false;
   private duskSummaryShown = false;
 
+  // Interactive 360° Aerial Orbit Overview Camera state
+  private aerialMode = false;
+  private aerialTarget = new THREE.Vector3(-2, 2, -16);
+  private aerialAzimuth = 0.68;
+  private aerialElevation = 0.42;
+  private aerialRadius = 64;
+  private aerialDragging = false;
+  private aerialDragLastX = 0;
+  private aerialDragLastY = 0;
+  private aerialKeys = new Set<string>();
+
   // Reusable vectors
   private tmpForward = new THREE.Vector3();
   private tmpEye = new THREE.Vector3();
@@ -68,11 +80,26 @@ class ThermaeGame {
   private composer!: EffectComposer;
   private bloomPass!: UnrealBloomPass;
   private filmicPass!: ShaderPass;
+  private smaaPass!: SMAAPass;
+
+  private readonly tourSpots: Record<string, [number, number, number, number, number]> = {
+    atrium: [-9.0, 0.0, 3.1, -1.32, 0.06],
+    gaius: [0.0, 0.0, 5.8, Math.PI, 0.02],
+    temple_precinct: [-1.8, 0.0, -34.6, 1.75, 0.22],
+    sacred_spring: [-6.8, 0.0, -16.8, 1.24, -0.14],
+    frigidarium: [-14.6, 0.0, 0.0, Math.PI / 2, -0.14],
+    tepidarium: [14.6, 0.0, 0.0, -Math.PI / 2, -0.18],
+    caldarium: [-25.4, 0.0, 0.0, 1.70, -0.06],
+    laconicum: [-36.2, 0.0, 1.8, Math.PI / 2, 0.25],
+    praefurnium: [-26.2, SUB_Y, 0.2, Math.PI / 2, -0.04],
+    bridge_river: [32.0, 2.2, -26.0, -1.86, -0.18],
+    aerial: [18.0, 22.0, -46.0, 2.50, -0.42],
+  };
 
   public async boot(): Promise<void> {
     const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
 
-    // Pre-detect software WebGL (SwiftShader / llvmpipe / Mesa soft) before context creation so we can skip costly MSAA
+    // Pre-detect software WebGL (SwiftShader / llvmpipe / Mesa soft) before context creation
     try {
       const probe = document.createElement('canvas');
       const pgl = probe.getContext('webgl2') || probe.getContext('webgl');
@@ -87,12 +114,13 @@ class ThermaeGame {
 
     this.renderer = new THREE.WebGLRenderer({
       canvas,
-      antialias: !this.isSoftwareWebGL,
+      antialias: true,
       powerPreference: 'high-performance',
     });
 
+    const initPr = this.isSoftwareWebGL ? 0.75 : Math.min(window.devicePixelRatio, 1.5);
     this.renderer.setSize(window.innerWidth, window.innerHeight);
-    this.renderer.setPixelRatio(this.isSoftwareWebGL ? 0.75 : Math.min(window.devicePixelRatio, 1.25));
+    this.renderer.setPixelRatio(initPr);
     this.renderer.shadowMap.enabled = !this.isSoftwareWebGL;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -101,19 +129,30 @@ class ThermaeGame {
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x7fb4dc);
-    this.scene.fog = new THREE.FogExp2(0xe2d2b8, 0.0042);
+    this.scene.fog = new THREE.FogExp2(0xdce2da, 0.0040);
 
     // Modern HDR Image-Based Lighting calibrated low enough that shadowed arches stay deeply dramatic while wet marble/bronze gleam!
     this.scene.environment = buildMediterraneanIBL(this.renderer);
     this.scene.environmentIntensity = 0.34;
 
-    this.camera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerHeight, 0.08, 160);
+    // Far plane 420m ensures the entire 165m-radius Somerset valley & 230m volumetric-cloud sky dome NEVER clip!
+    this.camera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerHeight, 0.08, 420);
     this.scene.add(this.camera);
 
-    // Fast Modern Post-Processing Pipeline: Half-Resolution HDR Bloom (4x faster!) + OutputPass + Filmic Split-Tone Grade
-    this.composer = new EffectComposer(this.renderer);
-    this.composer.setPixelRatio(this.renderer.getPixelRatio());
+    // AAA Post-Processing Pipeline: WebGL2 4x MSAA HDR RenderTarget + Half-Res HDR Bloom + ACES Output + Filmic Grade + SMAA!
+    const maxSamples = this.renderer.capabilities.isWebGL2
+      ? Math.min(4, this.renderer.capabilities.maxSamples || 0)
+      : 0;
+    const rtW = Math.max(1, Math.round(window.innerWidth * initPr));
+    const rtH = Math.max(1, Math.round(window.innerHeight * initPr));
+    const composerRT = new THREE.WebGLRenderTarget(rtW, rtH, {
+      type: THREE.HalfFloatType,
+      samples: this.isSoftwareWebGL ? 0 : maxSamples,
+    });
+    this.composer = new EffectComposer(this.renderer, composerRT);
+    this.composer.setPixelRatio(initPr);
     this.composer.setSize(window.innerWidth, window.innerHeight);
+
     const renderPass = new RenderPass(this.scene, this.camera);
     const origRender = renderPass.render.bind(renderPass);
     renderPass.render = (r, wb, rb, dt, maskActive) => {
@@ -122,6 +161,7 @@ class ThermaeGame {
       this.sceneTriangles = r.info.render.triangles;
     };
     this.composer.addPass(renderPass);
+
     this.bloomPass = new UnrealBloomPass(
       new THREE.Vector2(Math.max(1, Math.floor(window.innerWidth / 2)), Math.max(1, Math.floor(window.innerHeight / 2))),
       0.28, // crisp selective HDR flame/water-glint bloom
@@ -132,6 +172,13 @@ class ThermaeGame {
     this.composer.addPass(new OutputPass());
     this.filmicPass = new ShaderPass(RomanFilmicShader);
     this.composer.addPass(this.filmicPass);
+    this.smaaPass = new SMAAPass(rtW, rtH);
+    this.composer.addPass(this.smaaPass);
+    // Keep bloom pass at fast half-resolution after EffectComposer.addPass sizes passes
+    this.bloomPass.setSize(
+      Math.max(1, Math.floor(window.innerWidth / 2)),
+      Math.max(1, Math.floor(window.innerHeight / 2))
+    );
 
     const fillEl = document.getElementById('loading-bar-fill')!;
     const statusEl = document.getElementById('loading-status')!;
@@ -194,7 +241,7 @@ class ThermaeGame {
       },
       onCloseLedger: () => {
         this.paused = false;
-        this.requestPointerLock();
+        if (!this.aerialMode) this.requestPointerLock();
       },
     });
 
@@ -203,20 +250,60 @@ class ThermaeGame {
     this.wireTourBar();
     this.setupTitleScreen();
 
-    // Render live sunlit Roman Atrium behind the Title Card!
-    this.camera.position.set(-1.5, 2.3, 9.2);
-    this.camera.lookAt(0, 1.4, -2.5);
-    this.npcs.spawnNpc('gaius', 6.4, GAIUS_DAIS.topY, -2.4);
+    // Render live vaulted Great Bath Basilica Hall behind the Title Card!
+    this.camera.position.set(-8.6, 2.65, 0.0);
+    this.camera.lookAt(7.0, 2.3, 0.0);
+    this.npcs.spawnNpc('gaius', 0.2, GAIUS_DAIS.topY, 9.85);
 
     // Expose safe read/camera helper for live visual verification & benchmarking
     (window as unknown as Record<string, unknown>).__THERMAE__ = {
       startNewGame: () => this.startSession(createDefaultSave(), false),
-      teleport: (x: number, y: number, z: number, yaw = 0, pitch = -0.08) => {
+      teleport: (x: number, y: number, z: number, yaw = 0, pitch = -0.06) => {
+        if (this.aerialMode) this.setAerialMode(false, undefined, false);
         this.player.position.set(x, y, z);
         this.player.yaw = yaw;
         this.player.pitch = pitch;
-        this.player.roomId =
-          y < -1.5 ? 'praefurnium' : x < -9 ? 'frigidarium' : x > 9 ? 'tepidarium' : z < -5 ? 'caldarium' : 'atrium';
+        this.player.roomId = getRoomAt(x, y, z);
+        this.snapFogNextFrame = true;
+        this.scheduleImmediateFrame();
+      },
+      tour: (key: string) => {
+        if (key === 'aerial') {
+          if (this.hud.ledgerOpen) this.hud.closeLedger();
+          this.paused = false;
+          this.setAerialMode(true, { azimuth: 0.68, elevation: 0.42, radius: 64, target: [-2, 2, -16] });
+          return true;
+        }
+        const pt = this.tourSpots[key];
+        if (!pt) return false;
+        if (this.hud.ledgerOpen) this.hud.closeLedger();
+        if (this.aerialMode) this.setAerialMode(false, undefined, false);
+        this.paused = false;
+        this.player.position.set(pt[0], pt[1], pt[2]);
+        this.player.yaw = pt[3];
+        this.player.pitch = pt[4];
+        this.player.roomId = key === 'bridge_river' ? 'temple_precinct' : getRoomAt(pt[0], pt[1], pt[2]);
+        this.snapFogNextFrame = true;
+        this.scheduleImmediateFrame();
+        return true;
+      },
+      setAerial: (
+        enabled: boolean,
+        azimuth?: number,
+        elevation?: number,
+        radius?: number,
+        target?: [number, number, number]
+      ) => {
+        if (this.hud.ledgerOpen) this.hud.closeLedger();
+        this.paused = false;
+        this.setAerialMode(enabled, { azimuth, elevation, radius, target }, false);
+        return {
+          aerialMode: this.aerialMode,
+          azimuth: this.aerialAzimuth,
+          elevation: this.aerialElevation,
+          radius: this.aerialRadius,
+          target: [this.aerialTarget.x, this.aerialTarget.y, this.aerialTarget.z],
+        };
       },
       openGates: () => this.openBathhouseGates(),
       setQuality: (q: GraphicsQuality, forceShadows = false) => this.applyGraphicsQuality(q, forceShadows),
@@ -224,6 +311,7 @@ class ThermaeGame {
         day: this.sim.day,
         phase: this.sim.phase,
         room: this.player.roomId,
+        aerialMode: this.aerialMode,
         denarii: this.sim.denarii,
         reputation: this.sim.reputation,
         caldariumTemp: Math.round(this.world.climates.caldarium.temperature),
@@ -241,10 +329,12 @@ class ThermaeGame {
     window.addEventListener('resize', () => {
       const w = window.innerWidth;
       const h = window.innerHeight;
+      const pr = this.renderer.getPixelRatio();
       this.camera.aspect = w / h;
       this.camera.updateProjectionMatrix();
       this.renderer.setSize(w, h);
       this.composer.setSize(w, h);
+      this.smaaPass.setSize(Math.max(1, Math.round(w * pr)), Math.max(1, Math.round(h * pr)));
       this.bloomPass.setSize(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2)));
     });
 
@@ -258,20 +348,15 @@ class ThermaeGame {
     if (window.location.search.includes('tour=1')) {
       bar.classList.remove('hidden');
     }
-    const spots: Record<string, [number, number, number, number, number]> = {
-      atrium: [0.0, 0.0, 8.2, -0.14, -0.06],
-      frigidarium: [-10.0, 0.0, 0.0, Math.PI / 2, -0.12],
-      tepidarium: [10.4, 0.0, 0.0, -Math.PI / 2, -0.1],
-      caldarium: [0.0, 0.0, -6.3, 0.0, -0.08],
-      praefurnium: [0.0, SUB_Y, -9.8, 0.0, -0.06],
-    };
     bar.querySelectorAll<HTMLButtonElement>('[data-tour]').forEach((btn) => {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
         const key = btn.dataset.tour!;
         if (key === 'pugio') {
+          if (this.aerialMode) this.setAerialMode(false, undefined, false);
           this.player.carryItem = null;
           this.player.beltItem = this.player.beltItem === 'pugio' ? 'hands' : 'pugio';
+          this.scheduleImmediateFrame();
           return;
         }
         if (key === 'ledger') {
@@ -281,16 +366,25 @@ class ThermaeGame {
             this.paused = true;
             this.hud.openLedger(this.sim, 'upgrades');
           }
+          this.scheduleImmediateFrame();
           return;
         }
-        const pt = spots[key];
+        if (key === 'aerial') {
+          if (this.hud.ledgerOpen) this.hud.closeLedger();
+          this.paused = false;
+          this.setAerialMode(true, { azimuth: 0.68, elevation: 0.42, radius: 64, target: [-2, 2, -16] });
+          return;
+        }
+        const pt = this.tourSpots[key];
         if (!pt) return;
         if (this.hud.ledgerOpen) this.hud.closeLedger();
+        if (this.aerialMode) this.setAerialMode(false, undefined, false);
         this.paused = false;
         this.player.position.set(pt[0], pt[1], pt[2]);
         this.player.yaw = pt[3];
         this.player.pitch = pt[4];
-        this.player.roomId = key as typeof this.player.roomId;
+        this.player.roomId = key === 'bridge_river' ? 'temple_precinct' : getRoomAt(pt[0], pt[1], pt[2]);
+        this.scheduleImmediateFrame();
       });
     });
   }
@@ -299,6 +393,7 @@ class ThermaeGame {
     document.getElementById('loading-block')!.classList.add('hidden');
     document.getElementById('title-actions')!.classList.remove('hidden');
 
+    const autoLock = !window.location.search.includes('tour=1');
     const saved = loadGameFromStorage();
     const btnContinue = document.getElementById('btn-continue')!;
     if (saved) {
@@ -307,14 +402,14 @@ class ThermaeGame {
       btnContinue.addEventListener('click', () => {
         const q = (document.getElementById('select-quality') as HTMLSelectElement).value as GraphicsQuality;
         saved.graphicsQuality = q;
-        this.startSession(saved);
+        this.startSession(saved, autoLock);
       });
     }
 
     document.getElementById('btn-new-game')!.addEventListener('click', () => {
       const def = createDefaultSave();
       def.graphicsQuality = (document.getElementById('select-quality') as HTMLSelectElement).value as GraphicsQuality;
-      this.startSession(def);
+      this.startSession(def, autoLock);
     });
 
     const importInput = document.getElementById('input-import-save') as HTMLInputElement;
@@ -345,6 +440,7 @@ class ThermaeGame {
   }
 
   private beginDay(dayNumber: number): void {
+    if (this.aerialMode) this.setAerialMode(false, undefined, false);
     this.duskSummaryShown = false;
     this.gameOver = false;
     this.paused = false;
@@ -354,10 +450,10 @@ class ThermaeGame {
     this.sim.startDawn(dayNumber, this.world);
     this.syncServusHelpers();
 
-    // Reset player in sunlit Atrium facing Gaius & Impluvium
-    this.player.position.set(0.0, 0.0, 8.2);
-    this.player.yaw = -0.18;
-    this.player.pitch = -0.04;
+    // Reset player on Great Bath West Schola looking East down the emerald pool & South Dais!
+    this.player.position.set(-11.6, 0.0, 2.8);
+    this.player.yaw = -1.36;
+    this.player.pitch = 0.04;
     this.player.roomId = 'atrium';
     this.player.carryItem = null;
     this.player.beltItem = 'hands';
@@ -371,11 +467,11 @@ class ThermaeGame {
     saveGameToStorage(this.sim.toSaveSnapshot());
 
     if (dayNumber === 1) {
-      this.hud.toast('Day I Dawn: Meet Gaius on the Atrium dais to prepare Thermae Imperium.', 'normal');
+      this.hud.toast('Day I Dawn: Meet Gaius on the Great Bath South Dais to prepare Aquae Sulis.', 'normal');
     } else if (dayNumber === 2) {
-      this.hud.toast('Day II Dawn: Senator Crassus inspects today! Check the Praefurnium table for a wax-sealed offer…', 'warn');
+      this.hud.toast('Day II Dawn: Senator Crassus inspects Aquae Sulis today! Check the West Hypocaust table for a wax-sealed offer…', 'warn');
     } else {
-      this.hud.toast(`Day ${dayNumber} Dawn: A new wax-sealed contract awaits in the Praefurnium.`, 'normal');
+      this.hud.toast(`Day ${dayNumber} Dawn: A new wax-sealed contract awaits in the West Hypocaust.`, 'normal');
     }
   }
 
@@ -383,15 +479,16 @@ class ThermaeGame {
     const existing = this.npcs.npcs.filter((n) => n.role === 'servus');
     for (let i = existing.length; i < this.sim.upgrades.servusCount; i++) {
       const order = this.sim.servusOrders[i] ?? 'atrium';
-      this.npcs.spawnNpc('servus', 3.5 + i * 1.4, 0, 7.2, { servusOrder: order, servusIndex: i });
+      this.npcs.spawnNpc('servus', 7.2 + i * 1.4, 0, 7.0, { servusOrder: order, servusIndex: i });
     }
   }
 
   private openBathhouseGates(): void {
     if (this.sim.phase !== 'dawn') return;
     this.sim.advanceToOpenHours();
+    this.world.setDoorOpen('door_entrance', true);
     this.sound.playDoor(true);
-    this.hud.toast('The Imperial Bronze Gates swing open! Citizens of Rome are arriving.', 'skill');
+    this.hud.toast('The Temple Precinct Bronze Gates swing open! Pilgrims & bathers enter Aquae Sulis.', 'skill');
   }
 
   private wireCallbacks(): void {
@@ -404,14 +501,14 @@ class ThermaeGame {
     this.sim.onPhaseChanged = (phase) => {
       if (phase === 'dusk') {
         this.hud.toast('Dusk descends — oil lamps flare. Send off stragglers and clean any evidence!', 'warn');
-        // Remaining bathers begin departing
+        // Remaining bathers begin departing cleanly toward the Temple Precinct Archway
         for (const n of this.npcs.npcs) {
           if ((n.role === 'plebeian' || n.role === 'merchant' || n.role === 'senator') && n.state !== 'dead' && n.state !== 'dragged' && n.state !== 'incinerated' && n.state !== 'gone') {
             if (n.role === 'senator' && this.sim.crassusOutcome === 'pending') {
               this.evaluateCrassusHonestDeparture(n);
             }
             n.state = 'leaving';
-            n.path = [new THREE.Vector3(0, 0, 10.2)];
+            n.path = this.npcs.buildPathTo(n.position, NAV_NODES.gate.clone());
           }
         }
       }
@@ -510,12 +607,13 @@ class ThermaeGame {
     this.sim.tally.watchVisits++;
     this.sound.playWatchHorn();
     this.hud.toast(`ROMAN CITY WATCH ENTERING: ${reason}! Hide bodies, scrub blood & vent the Caldarium!`, 'danger');
-    this.npcs.spawnNpc('guard', -0.8, 0, 10.0, { name: 'Watch Optio Marcus' });
-    this.npcs.spawnNpc('guard', 0.8, 0, 10.2, { name: 'Watch Legionary Titus' });
+    this.npcs.spawnNpc('guard', 6.2, 0, -31.5, { name: 'Watch Optio Marcus' });
+    this.npcs.spawnNpc('guard', 6.2, 0, -32.5, { name: 'Watch Legionary Titus' });
   }
 
   private triggerArrest(reason: string): void {
     if (this.gameOver) return;
+    if (this.aerialMode) this.setAerialMode(false, undefined, false);
     this.gameOver = true;
     this.paused = true;
     this.holdInteractDown = false;
@@ -550,6 +648,7 @@ class ThermaeGame {
 
   private showDuskSummary(): void {
     if (this.duskSummaryShown || this.gameOver) return;
+    if (this.aerialMode) this.setAerialMode(false, undefined, false);
     this.duskSummaryShown = true;
     this.paused = true;
     this.player.activeAction = null;
@@ -602,10 +701,140 @@ class ThermaeGame {
     });
   }
 
+  private setAerialMode(
+    enabled: boolean,
+    opts?: {
+      azimuth?: number;
+      elevation?: number;
+      radius?: number;
+      target?: [number, number, number];
+    },
+    relockPointer = true
+  ): void {
+    this.aerialMode = enabled;
+    this.aerialDragging = false;
+    this.aerialKeys.clear();
+
+    const btnAerial = document.getElementById('btn-aerial-toggle');
+    const aerialBanner = document.getElementById('aerial-banner');
+    const reticleWrap = document.getElementById('reticle-wrap');
+    const bottomLeft = document.getElementById('hud-bottom-left');
+    const belt = document.getElementById('hud-belt');
+
+    if (enabled) {
+      if (typeof opts?.azimuth === 'number') this.aerialAzimuth = opts.azimuth;
+      if (typeof opts?.elevation === 'number') {
+        this.aerialElevation = Math.max(0.12, Math.min(1.42, opts.elevation));
+      }
+      if (typeof opts?.radius === 'number') {
+        this.aerialRadius = Math.max(22, Math.min(155, opts.radius));
+      }
+      if (opts?.target && opts.target.length === 3) {
+        this.aerialTarget.set(opts.target[0], opts.target[1], opts.target[2]);
+      }
+
+      this.holdInteractDown = false;
+      this.cancelActiveAction();
+      this.player.clearKeys();
+      document.exitPointerLock?.();
+      this.hud.setPointerBanner(false);
+
+      // Hide first-person held tools & combat/work reticle during sweeping aerial diorama view
+      for (const child of this.camera.children) child.visible = false;
+      reticleWrap?.classList.add('hidden');
+      bottomLeft?.classList.add('hidden');
+      belt?.classList.add('hidden');
+      aerialBanner?.classList.remove('hidden');
+      if (btnAerial) btnAerial.textContent = 'First-Person [O]';
+
+      this.syncAerialCameraTransform();
+      this.world.setActiveLevel(
+        'temple_precinct',
+        this.camera.position.y,
+        this.camera.position.x,
+        this.camera.position.z
+      );
+      this.world.updateSunShadowFocus(this.camera.position, true);
+      const fog = this.scene.fog as THREE.FogExp2;
+      fog.color.copy(this.fogColorAerial);
+      fog.density = 0.0030;
+      this.snapFogNextFrame = true;
+      this.scheduleImmediateFrame();
+    } else {
+      for (const child of this.camera.children) child.visible = true;
+      reticleWrap?.classList.remove('hidden');
+      bottomLeft?.classList.remove('hidden');
+      belt?.classList.remove('hidden');
+      aerialBanner?.classList.add('hidden');
+      if (btnAerial) btnAerial.textContent = 'Overview [O]';
+
+      // Restore camera immediately to player's exact bathhouse position & view direction
+      const eyeH = this.player.crouching ? 1.08 : 1.66;
+      this.camera.position.set(this.player.position.x, this.player.position.y + eyeH, this.player.position.z);
+      this.camera.rotation.order = 'YXZ';
+      this.camera.rotation.y = this.player.yaw;
+      this.camera.rotation.x = this.player.pitch;
+      this.camera.rotation.z = 0;
+
+      if (relockPointer && this.started && !this.paused && !this.gameOver && !window.location.search.includes('tour=1')) {
+        this.requestPointerLock();
+      } else {
+        this.hud.setPointerBanner(
+          this.started && !this.paused && !this.gameOver && !this.player.pointerLocked && !this.hud.activeDialogue
+        );
+      }
+      this.snapFogNextFrame = true;
+      this.scheduleImmediateFrame();
+    }
+  }
+
+  private syncAerialCameraTransform(): void {
+    const cosElev = Math.cos(this.aerialElevation);
+    const sinElev = Math.sin(this.aerialElevation);
+    const camX = this.aerialTarget.x + this.aerialRadius * cosElev * Math.sin(this.aerialAzimuth);
+    const camY = Math.max(7.5, this.aerialTarget.y + this.aerialRadius * sinElev);
+    const camZ = this.aerialTarget.z + this.aerialRadius * cosElev * Math.cos(this.aerialAzimuth);
+    this.camera.position.set(camX, camY, camZ);
+    this.camera.lookAt(this.aerialTarget);
+  }
+
+  private updateAerialCamera(dt: number): void {
+    // Smooth ground-plane WASD panning across the Somerset valley & River Avon
+    let fwd = 0;
+    let right = 0;
+    if (this.aerialKeys.has('KeyW') || this.aerialKeys.has('ArrowUp')) fwd += 1;
+    if (this.aerialKeys.has('KeyS') || this.aerialKeys.has('ArrowDown')) fwd -= 1;
+    if (this.aerialKeys.has('KeyD') || this.aerialKeys.has('ArrowRight')) right += 1;
+    if (this.aerialKeys.has('KeyA') || this.aerialKeys.has('ArrowLeft')) right -= 1;
+
+    if (fwd !== 0 || right !== 0) {
+      const len = Math.hypot(fwd, right);
+      fwd /= len;
+      right /= len;
+      const panSpeed = (22 + this.aerialRadius * 0.42) * dt;
+      // Ground forward looks from camera toward target: (-sin(az), -cos(az)); ground right: (cos(az), -sin(az))
+      const sinA = Math.sin(this.aerialAzimuth);
+      const cosA = Math.cos(this.aerialAzimuth);
+      this.aerialTarget.x += (-sinA * fwd + cosA * right) * panSpeed;
+      this.aerialTarget.z += (-cosA * fwd - sinA * right) * panSpeed;
+      this.aerialTarget.x = Math.max(-105, Math.min(105, this.aerialTarget.x));
+      this.aerialTarget.z = Math.max(-105, Math.min(85, this.aerialTarget.z));
+    }
+
+    this.syncAerialCameraTransform();
+  }
+
   private wireInputs(): void {
     const canvas = this.renderer.domElement;
-    canvas.addEventListener('click', () => {
+
+    document.getElementById('btn-aerial-toggle')?.addEventListener('click', (e) => {
+      e.stopPropagation();
       if (!this.started || this.paused || this.gameOver) return;
+      this.setAerialMode(!this.aerialMode);
+    });
+
+    canvas.addEventListener('click', () => {
+      if (!this.started || this.paused || this.gameOver || this.aerialMode) return;
       this.sound.unlock();
       if (!this.player.pointerLocked && !this.hud.activeDialogue) {
         this.requestPointerLock();
@@ -614,16 +843,58 @@ class ThermaeGame {
 
     document.addEventListener('pointerlockchange', () => {
       this.player.pointerLocked = document.pointerLockElement === canvas;
-      this.hud.setPointerBanner(this.started && !this.paused && !this.gameOver && !this.player.pointerLocked && !this.hud.activeDialogue);
+      this.hud.setPointerBanner(
+        this.started &&
+          !this.paused &&
+          !this.gameOver &&
+          !this.aerialMode &&
+          !this.player.pointerLocked &&
+          !this.hud.activeDialogue
+      );
     });
 
+    canvas.addEventListener('mousedown', (e) => {
+      if (!this.started || this.paused || this.gameOver) return;
+      if (this.aerialMode && (e.button === 0 || e.button === 2)) {
+        this.aerialDragging = true;
+        this.aerialDragLastX = e.clientX;
+        this.aerialDragLastY = e.clientY;
+        return;
+      }
+    });
+
+    window.addEventListener('mousemove', (e) => {
+      if (!this.aerialMode || !this.aerialDragging) return;
+      const dx = e.clientX - this.aerialDragLastX;
+      const dy = e.clientY - this.aerialDragLastY;
+      this.aerialDragLastX = e.clientX;
+      this.aerialDragLastY = e.clientY;
+      this.aerialAzimuth -= dx * 0.0065;
+      this.aerialElevation = Math.max(0.14, Math.min(1.38, this.aerialElevation + dy * 0.0055));
+      this.syncAerialCameraTransform();
+      this.scheduleImmediateFrame();
+    });
+
+    canvas.addEventListener(
+      'wheel',
+      (e) => {
+        if (!this.started || this.paused || this.gameOver || !this.aerialMode) return;
+        e.preventDefault();
+        this.aerialRadius = Math.max(42, Math.min(115, this.aerialRadius + e.deltaY * 0.045));
+        this.syncAerialCameraTransform();
+        this.scheduleImmediateFrame();
+      },
+      { passive: false }
+    );
+
     window.addEventListener('mousedown', (e) => {
-      if (!this.started || this.paused || this.gameOver || e.button !== 0) return;
+      if (!this.started || this.paused || this.gameOver || this.aerialMode || e.button !== 0) return;
       if (!this.player.pointerLocked) return;
       this.holdInteractDown = true;
       this.onInteractPressed();
     });
     window.addEventListener('mouseup', (e) => {
+      this.aerialDragging = false;
       if (e.button === 0) {
         this.holdInteractDown = false;
         this.cancelActiveAction();
@@ -632,6 +903,10 @@ class ThermaeGame {
 
     window.addEventListener('keydown', (e) => {
       if (!this.started || this.gameOver) return;
+
+      if (this.aerialMode) {
+        this.aerialKeys.add(e.code);
+      }
 
       // Live-world dialogue selection via keys 1–4 without pausing!
       if (this.hud.activeDialogue) {
@@ -649,6 +924,7 @@ class ThermaeGame {
         } else {
           this.paused = true;
           this.player.clearKeys();
+          this.aerialKeys.clear();
           document.exitPointerLock?.();
           this.hud.openLedger(this.sim);
         }
@@ -658,6 +934,8 @@ class ThermaeGame {
       if (e.code === 'Escape') {
         if (this.hud.ledgerOpen) {
           this.hud.closeLedger();
+        } else if (this.aerialMode) {
+          this.setAerialMode(false);
         } else if (!this.paused) {
           this.paused = true;
           this.player.clearKeys();
@@ -667,6 +945,19 @@ class ThermaeGame {
       }
 
       if (this.paused) return;
+
+      // Toggle Interactive 360° Aerial Orbit Overview [O]
+      if (e.code === 'KeyO' && !e.repeat && !this.hud.activeDialogue) {
+        this.setAerialMode(!this.aerialMode);
+        return;
+      }
+
+      if (e.code === 'F9') {
+        document.getElementById('tour-bar')?.classList.toggle('hidden');
+        return;
+      }
+
+      if (this.aerialMode) return;
 
       // Belt selection 1-5 (concealed tunic pouch)
       const beltMap: Record<string, BeltItem> = {
@@ -685,11 +976,6 @@ class ThermaeGame {
         return;
       }
 
-      if (e.code === 'F9') {
-        document.getElementById('tour-bar')?.classList.toggle('hidden');
-        return;
-      }
-
       if (e.code === 'KeyE' && !e.repeat) {
         this.holdInteractDown = true;
         this.onInteractPressed();
@@ -701,6 +987,7 @@ class ThermaeGame {
     });
 
     window.addEventListener('keyup', (e) => {
+      this.aerialKeys.delete(e.code);
       if (e.code === 'KeyE') {
         this.holdInteractDown = false;
         this.cancelActiveAction();
@@ -729,23 +1016,23 @@ class ThermaeGame {
     let shadowSize = 2048;
 
     if (q === 'high') {
-      pr = this.isSoftwareWebGL && !forceShadows ? 0.85 : Math.min(window.devicePixelRatio, 1.25);
+      pr = this.isSoftwareWebGL ? (forceShadows ? 1.0 : 0.75) : Math.min(window.devicePixelRatio, 1.5);
       shadowSize = 2048;
     } else if (q === 'medium') {
-      pr = this.isSoftwareWebGL && !forceShadows ? 0.75 : Math.min(window.devicePixelRatio, 1.0);
+      pr = this.isSoftwareWebGL ? (forceShadows ? 1.0 : 0.75) : Math.min(window.devicePixelRatio, 1.25);
       shadowSize = 1024;
     } else {
-      pr = this.isSoftwareWebGL ? 0.65 : 0.9;
+      pr = this.isSoftwareWebGL ? 0.60 : 1.0;
       shadowSize = 512;
     }
 
+    const w = window.innerWidth;
+    const h = window.innerHeight;
     this.renderer.setPixelRatio(pr);
     this.composer.setPixelRatio(pr);
-    this.composer.setSize(window.innerWidth, window.innerHeight);
-    this.bloomPass.setSize(
-      Math.max(1, Math.floor(window.innerWidth / 2)),
-      Math.max(1, Math.floor(window.innerHeight / 2))
-    );
+    this.composer.setSize(w, h);
+    this.smaaPass.setSize(Math.max(1, Math.round(w * pr)), Math.max(1, Math.round(h * pr)));
+    this.bloomPass.setSize(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2)));
 
     this.renderer.shadowMap.enabled = allowShadows;
     this.world.sunLight.castShadow = allowShadows;
@@ -1136,7 +1423,7 @@ class ThermaeGame {
         }
         if (d.barred) {
           this.sound.playBarLatch();
-          this.hud.toast('The Caldarium door is barred from the Atrium side!', 'warn');
+          this.hud.toast('The West Caldarium door is barred from the Circular Bath side!', 'warn');
           return;
         }
         this.world.setDoorOpen(d.spec.id, !d.open);
@@ -1522,20 +1809,20 @@ class ThermaeGame {
     const isDay2 = this.sim.day === 2 && this.sim.crassusOutcome === 'pending';
     const greeting =
       this.sim.day === 1
-        ? 'Salve, Bathkeeper! Welcome to Thermae Imperium. Before opening the bronze gates, turn the Impluvium aqueduct valve to clear the spring water, descend a service stair to stoke the Praefurnium furnace, and keep fresh linens ready.'
+        ? 'Salve, Bathkeeper! Welcome to Aquae Sulis — the Imperial Baths of Bath. Before opening the Temple Precinct Archway, turn the Great Bath thermal sluice valve at the northwest fountain, descend a service stair to stoke the West Hypocaust furnace, and keep clean linens ready.'
         : isDay2
-          ? 'Salve! Today is the Senatorial Inspection. Senator Marcus Crassus expects gleaming water, fragrant Tepidarium oils, and steam worthy of Caracalla himself. Keep our ledger spotless… and watch the shadows downstairs.'
-          : `Salve, Bathkeeper! Day ${this.sim.day} dawns bright over Rome. Our treasury holds ${Math.round(this.sim.denarii)} Denarii. Shall we commission new fixtures or open the gates?`;
+          ? 'Salve! Today is the Senatorial Inspection. Senator Marcus Crassus expects gleaming emerald water in the Great Bath, fragrant East Baths oils, and steam in the West Caldarium worthy of Sulis Minerva herself. Keep our ledger spotless… and watch the shadows beneath the hypocaust.'
+          : `Salve, Bathkeeper! Day ${this.sim.day} dawns crisp over Aquae Sulis. Our treasury holds ${Math.round(this.sim.denarii)} Denarii. Shall we commission new fixtures or open the Precinct Archway?`;
 
     this.hud.openDialogue({
       speaker: 'Gaius the Architect',
-      role: 'Imperial Steward',
+      role: 'Imperial Steward of Aquae Sulis',
       text: greeting,
       choices: [
         ...(this.sim.phase === 'dawn'
           ? [
               {
-                label: 'Open the Imperial Gates and welcome Rome!',
+                label: 'Open the Temple Precinct Archway and welcome patrons!',
                 hint: 'Begin Open Hours',
                 onSelect: () => {
                   this.hud.closeDialogue();
@@ -1555,12 +1842,12 @@ class ThermaeGame {
           },
         },
         {
-          label: 'Tell me about the subterranean Praefurnium passages',
+          label: 'Tell me about the subterranean West Hypocaust & Great Drain',
           onSelect: () => {
             this.hud.openDialogue({
               speaker: 'Gaius the Architect',
-              role: 'Imperial Steward',
-              text: 'Three discreet servant staircases descend to the brick furnace tunnels: behind the Apodyterium northwest colonnade, behind the Tepidarium northeast alcove, and hidden inside the Caldarium steam corner. Only staff use them.',
+              role: 'Imperial Steward of Aquae Sulis',
+              text: 'Three discreet staff staircases descend beneath Aquae Sulis to the West Hypocaust furnace: behind the Great Bath southwest corner, behind the East Baths south wall via the vaulted Roman Great Drain culvert, and inside the West Caldarium north corner.',
               choices: [{ label: 'Understood, Gaius.', onSelect: () => this.hud.closeDialogue() }],
             });
           },
@@ -1588,10 +1875,10 @@ class ThermaeGame {
       role: 'Bathhouse Servus Attendant',
       text: `At your command, Dominus. I am currently assigned to the ${(npc.servusOrder ?? 'atrium').toUpperCase()}. Where should I work?`,
       choices: [
-        { label: 'Tend the Grand Atrium (Impluvium & Linens)', onSelect: () => setOrder('atrium', 'On my way to the Atrium, Dominus.') },
-        { label: 'Tend the Tepidarium (Warm Basin & Alcoves)', onSelect: () => setOrder('tepidarium', 'I will tend the Tepidarium.') },
-        { label: 'Tend the Frigidarium (Cold Plunge)', onSelect: () => setOrder('frigidarium', 'Heading to the Frigidarium.') },
-        { label: 'Wait quietly by the South Wall (Stay out of my way)', onSelect: () => setOrder('wait', 'I will remain by the South wall until summoned.') },
+        { label: 'Tend the Great Bath Hall (Emerald Pool & Linens)', onSelect: () => setOrder('atrium', 'On my way to the Great Bath, Dominus.') },
+        { label: 'Tend the East Baths (Lucas Bath & Oil Alcoves)', onSelect: () => setOrder('tepidarium', 'I will tend the East Baths.') },
+        { label: 'Tend the Circular Bath (Cold Plunge)', onSelect: () => setOrder('frigidarium', 'Heading to the Circular Bath.') },
+        { label: 'Wait quietly by the South Schola (Stay out of my way)', onSelect: () => setOrder('wait', 'I will wait by the South colonnade until summoned.') },
       ],
     });
   }
@@ -1649,12 +1936,12 @@ class ThermaeGame {
   }
 
   private spawnNextGuest(): void {
-    // Day 2 spawns Senator Marcus Crassus as the headline VIP!
+    // Day 2 spawns Senator Marcus Crassus as the headline VIP entering through the Temple Precinct Archway!
     if (this.sim.day === 2 && !this.sim.crassusSpawnedToday && this.spawnedGuestsToday >= 1) {
       this.sim.crassusSpawnedToday = true;
       this.spawnedGuestsToday++;
-      this.npcs.spawnNpc('senator', 0, 0, 10.2, { name: 'Senator Marcus Crassus', isContractTarget: true });
-      this.hud.toast('Senator Marcus Crassus has entered the Grand Atrium!', 'warn');
+      this.npcs.spawnNpc('senator', 6.2, 0, -32.0, { name: 'Senator Marcus Crassus', isContractTarget: true });
+      this.hud.toast('Senator Marcus Crassus has entered the Aquae Sulis Precinct!', 'warn');
       return;
     }
 
@@ -1664,9 +1951,9 @@ class ThermaeGame {
       const exists = this.npcs.npcs.some((n) => n.name === ct.targetName);
       if (!exists) {
         this.spawnedGuestsToday++;
-        this.npcs.spawnNpc(ct.targetRole, 0, 0, 10.2, { name: ct.targetName, isContractTarget: true });
+        this.npcs.spawnNpc(ct.targetRole, 6.2, 0, -32.0, { name: ct.targetName, isContractTarget: true });
         if (ct.accepted) {
-          this.hud.toast(`Contract Target ${ct.targetName} has arrived at the baths.`, 'warn');
+          this.hud.toast(`Contract Target ${ct.targetName} has arrived at Aquae Sulis.`, 'warn');
         }
         return;
       }
@@ -1674,24 +1961,39 @@ class ThermaeGame {
 
     const role = Math.random() < 0.35 ? 'merchant' : 'plebeian';
     this.spawnedGuestsToday++;
-    this.npcs.spawnNpc(role, (Math.random() - 0.5) * 1.1, 0, 10.2);
+    this.npcs.spawnNpc(role, 6.2, 0, -32.0 + (Math.random() - 0.5) * 1.4);
   }
 
   private lastRenderMs = 0;
   private sceneDrawCalls = 0;
   private sceneTriangles = 0;
+  private softTimer: number | null = null;
+  private snapFogNextFrame = false;
   private readonly fogColorSub = new THREE.Color(0x160c08);
   private readonly fogColorSteam = new THREE.Color(0xe5d3bc);
-  private readonly fogColorDay = new THREE.Color(0xdfd0b8);
-  private readonly titleFocus = new THREE.Vector3(0, 0, 2.5);
+  private readonly fogColorSpring = new THREE.Color(0xd2ddd2);
+  private readonly fogColorDay = new THREE.Color(0xdce2da);
+  private readonly fogColorAerial = new THREE.Color(0xdbe4e6);
+  private readonly titleFocus = new THREE.Vector3(0, 0, 0);
+
+  private scheduleImmediateFrame(): void {
+    if (this.softTimer !== null) {
+      window.clearTimeout(this.softTimer);
+      this.softTimer = null;
+      requestAnimationFrame(this.loop);
+    }
+  }
 
   private renderAndSchedule(idleDelayMs = 90): void {
     const t0 = performance.now();
-    const isSub = this.started && (this.player.roomId === 'praefurnium' || this.player.roomId === 'tunnel');
+    const isSub =
+      this.started &&
+      !this.aerialMode &&
+      (this.player.roomId === 'praefurnium' || this.player.roomId === 'tunnel');
     if (this.filmicPass) {
       this.filmicPass.uniforms.uTime.value = this.elapsed;
       this.filmicPass.uniforms.uSubterranean.value = isSub ? 1.0 : 0.0;
-      this.filmicPass.uniforms.uVignette.value = isSub ? 0.44 : 0.24;
+      this.filmicPass.uniforms.uVignette.value = isSub ? 0.44 : this.aerialMode ? 0.18 : 0.24;
     }
     this.scene.environmentIntensity = isSub ? 0.12 : 0.34;
 
@@ -1705,10 +2007,18 @@ class ThermaeGame {
     }
     this.lastRenderMs = performance.now() - t0;
 
+    const statsEl = document.getElementById('tour-stats');
+    if (statsEl && !statsEl.parentElement?.classList.contains('hidden')) {
+      statsEl.textContent = `${Math.round(this.sceneTriangles / 1000)}k tris · ${this.sceneDrawCalls} calls · ${Math.round(this.lastRenderMs)}ms · ${this.npcs.npcs.length} NPCs`;
+    }
+
     // On real hardware GPUs, ALWAYS run full native requestAnimationFrame (60–120 FPS) with zero throttling!
     if (this.isSoftwareWebGL) {
-      const pauseMs = Math.max(idleDelayMs, Math.min(220, Math.round(this.lastRenderMs * 0.85)));
-      window.setTimeout(() => requestAnimationFrame(this.loop), pauseMs);
+      const pauseMs = Math.max(idleDelayMs, Math.min(1200, Math.round(this.lastRenderMs * 1.8) + 320));
+      this.softTimer = window.setTimeout(() => {
+        this.softTimer = null;
+        requestAnimationFrame(this.loop);
+      }, pauseMs);
     } else {
       requestAnimationFrame(this.loop);
     }
@@ -1719,13 +2029,13 @@ class ThermaeGame {
     this.elapsed += dt;
 
     if (!this.started) {
-      // Gentle atmospheric fly-camera showcase on the Title screen!
-      this.camera.position.x = Math.sin(this.elapsed * 0.14) * 3.4;
-      this.camera.position.y = 2.4 + Math.cos(this.elapsed * 0.2) * 0.25;
-      this.camera.position.z = 8.8;
-      this.camera.lookAt(0, 1.35, -1.5);
-      this.world.update(dt, this.elapsed, 0.45, 0.25, 'open', this.sim.graphicsQuality, this.titleFocus, 'atrium');
-      this.renderAndSchedule(180);
+      // Gentle atmospheric fly-camera showcase sweeping down the vaulted Great Bath Basilica Hall!
+      this.camera.position.x = -8.6;
+      this.camera.position.y = 2.65 + Math.cos(this.elapsed * 0.2) * 0.22;
+      this.camera.position.z = Math.sin(this.elapsed * 0.14) * 2.4;
+      this.camera.lookAt(7.0, 2.3, 0.0);
+      this.world.update(dt, this.elapsed, 0.45, 0.28, 'open', this.sim.graphicsQuality, this.titleFocus, 'atrium');
+      this.renderAndSchedule(520);
       return;
     }
 
@@ -1745,13 +2055,19 @@ class ThermaeGame {
         this.showDuskSummary();
       }
 
-      // 2. Update Player Controller & KCD Hold Actions
-      this.player.update(dt, this.world, this.paused, this.sim.subterfugeLevel);
-      if (!this.holdInteractDown && this.player.activeAction) {
-        this.player.activeAction = null;
+      // 2. Update Aerial Orbit Camera OR First-Person Player Controller & KCD Hold Actions
+      if (this.aerialMode) {
+        this.updateAerialCamera(dt);
+      } else {
+        this.player.update(dt, this.world, this.paused, this.sim.subterfugeLevel);
+        if (!this.holdInteractDown && this.player.activeAction) {
+          this.player.activeAction = null;
+        }
       }
 
-      // 3. Update 3D World Shaders, Tight Tracking Shadows, Level Culling, Steam & Doors
+      // 3. Update 3D World Shaders, Dynamic Shadows, Level/Landscape Culling, River Avon, Steam & Doors
+      const activeFocus = this.aerialMode ? this.camera.position : this.player.position;
+      const activeRoom = this.aerialMode ? 'temple_precinct' : this.player.roomId;
       this.world.update(
         dt,
         this.elapsed,
@@ -1759,23 +2075,35 @@ class ThermaeGame {
         this.sim.getDayProgress(),
         this.sim.phase,
         this.sim.graphicsQuality,
-        this.player.position,
-        this.player.roomId
+        activeFocus,
+        activeRoom
       );
 
-      // 4. Update Dynamic Fog & Subterranean Contrast (Bright Sunlit Marble Above vs Gritty Dark Brick Below!)
+      // 4. Update Dynamic Atmospheric Perspective Fog & Subterranean Contrast across Aquae Sulis
       const fog = this.scene.fog as THREE.FogExp2;
-      if (this.player.roomId === 'praefurnium' || this.player.roomId === 'tunnel') {
-        fog.color.lerp(this.fogColorSub, dt * 4);
-        fog.density += (0.042 - fog.density) * dt * 4;
+      const isAerialView = this.aerialMode || this.camera.position.y > 6.0;
+      const fogLerp = this.snapFogNextFrame ? 1.0 : Math.min(1.0, dt * 3.5);
+      this.snapFogNextFrame = false;
+      if (!isAerialView && (this.player.roomId === 'praefurnium' || this.player.roomId === 'tunnel')) {
+        fog.color.lerp(this.fogColorSub, fogLerp);
+        fog.density += (0.042 - fog.density) * fogLerp;
         this.world.hemiLight.intensity *= 0.22;
-      } else if (this.player.roomId === 'caldarium') {
+      } else if (!isAerialView && this.player.roomId === 'caldarium') {
         const steam = this.world.climates.caldarium.steamDensity;
-        fog.color.lerp(this.fogColorSteam, dt * 3);
-        fog.density += (0.015 + steam * 0.034 - fog.density) * dt * 3;
+        fog.color.lerp(this.fogColorSteam, fogLerp);
+        fog.density += (0.015 + steam * 0.034 - fog.density) * fogLerp;
+      } else if (!isAerialView && this.player.roomId === 'sacred_spring') {
+        fog.color.lerp(this.fogColorSpring, fogLerp);
+        fog.density += (0.012 - fog.density) * fogLerp;
+      } else if (isAerialView) {
+        fog.color.lerp(this.fogColorAerial, fogLerp);
+        fog.density += (0.0030 - fog.density) * fogLerp;
+      } else if (this.player.roomId === 'temple_precinct') {
+        fog.color.lerp(this.fogColorAerial, fogLerp);
+        fog.density += (0.0018 - fog.density) * fogLerp;
       } else {
-        fog.color.lerp(this.fogColorDay, dt * 3);
-        fog.density += (0.0048 - fog.density) * dt * 3;
+        fog.color.lerp(this.fogColorDay, fogLerp);
+        fog.density += (0.0040 - fog.density) * fogLerp;
       }
 
       // 5. Update NPC AI, Witness Perception & Watch Patrols
@@ -1787,8 +2115,8 @@ class ThermaeGame {
         this.sim.upgrades
       );
 
-      // 6. Compute Contextual Look-At Prompt
-      this.currentLook = this.computeLookTarget();
+      // 6. Compute Contextual Look-At Prompt (disabled during aerial diorama overview)
+      this.currentLook = this.aerialMode ? null : this.computeLookTarget();
 
       // 7. Update Procedural Spatial Web Audio
       const activeGuests = this.npcs.npcs.filter(
@@ -1806,7 +2134,7 @@ class ThermaeGame {
       );
       this.sound.updateAmbience(
         dt,
-        this.player.roomId,
+        activeRoom,
         this.sim.furnaceHeat,
         this.world.climates.caldarium.steamDensity,
         activeGuests.length,
@@ -1817,14 +2145,14 @@ class ThermaeGame {
       this.hud.update({
         sim: this.sim,
         world: this.world,
-        roomId: this.player.roomId,
+        roomId: activeRoom,
         avgSatisfaction: avgSat,
         beltItem: this.player.beltItem,
         carryItem: this.player.carryItem,
         crouching: this.player.crouching,
         awareness: perception.maxAwareness,
         beingWatchedBy: perception.beingWatchedBy,
-        inSteamCover: this.player.roomId === 'caldarium' && this.world.climates.caldarium.steamDensity > 0.45,
+        inSteamCover: !this.aerialMode && this.player.roomId === 'caldarium' && this.world.climates.caldarium.steamDensity > 0.45,
         lookPrompt: this.currentLook ? { title: this.currentLook.title, lines: this.currentLook.lines } : null,
         activeAction: this.player.activeAction,
       });

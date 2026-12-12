@@ -284,6 +284,7 @@ export class PlayerController {
     this.camera.rotation.order = 'YXZ';
     this.camera.rotation.y = this.yaw;
     this.camera.rotation.x = this.pitch;
+    this.camera.rotation.z = 0;
 
     // 5. Sync First-Person Held Viewmodel & Tactile Motion
     this.updateViewmodel(dt, moveSpeed);

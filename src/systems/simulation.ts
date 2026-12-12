@@ -403,27 +403,27 @@ export class BathhouseSimulation {
 
     if (this.day === 1) {
       if (!this.spokeToGaiusToday) {
-        return { title: 'MISSION I · OPENING DAY', step: 'Speak with Gaius on the Atrium dais (NE corner)' };
+        return { title: 'MISSION I · AQUAE SULIS OPENING', step: 'Speak with Gaius on the Great Bath South Dais' };
       }
       if (!this.flushedImpluviumToday) {
-        return { title: 'MISSION I · OPENING DAY', step: 'Turn the Atrium Impluvium Aqueduct Valve to clarify the water' };
+        return { title: 'MISSION I · AQUAE SULIS OPENING', step: 'Turn the Great Bath Thermal Sluice Valve (NW corner) to clarify the water' };
       }
       if (!this.stokedFurnaceToday) {
         return {
-          title: 'MISSION I · OPENING DAY',
-          step: 'Descend a service door to the Praefurnium and feed firewood into the furnace',
+          title: 'MISSION I · AQUAE SULIS OPENING',
+          step: 'Descend a service door to the West Hypocaust and feed firewood into the furnace',
         };
       }
       if (this.phase === 'dawn') {
         return {
-          title: 'MISSION I · OPENING DAY',
+          title: 'MISSION I · AQUAE SULIS OPENING',
           step: 'Stock linens if needed, then click "Open the Gates" (top-right) or speak to Gaius',
         };
       }
       if (this.phase === 'open') {
         return {
-          title: 'MISSION I · OPENING DAY',
-          step: 'Tend pools, linens, heat & grooming requests to earn Denarii and prestige',
+          title: 'MISSION I · AQUAE SULIS OPENING',
+          step: 'Tend the Great Bath, Circular Bath, East Baths, heat & grooming to earn Denarii',
         };
       }
       return { title: 'DUSK CLOSING', step: 'Finish cleanup or close the evening ledger when ready' };
@@ -433,7 +433,7 @@ export class BathhouseSimulation {
       if (this.phase === 'dawn') {
         return {
           title: 'MISSION II · SENATORIAL INSPECTION',
-          step: 'Prep all 5 rooms for Senator Crassus — or inspect the wax contract downstairs in the Praefurnium',
+          step: 'Prep Aquae Sulis for Senator Crassus — or inspect the wax contract downstairs in the West Hypocaust',
         };
       }
       return {
@@ -450,12 +450,12 @@ export class BathhouseSimulation {
     }
 
     return {
-      title: `DAY ${this.day} · THERMAE IMPERIUM`,
+      title: `DAY ${this.day} · AQUAE SULIS`,
       step:
         this.phase === 'dawn'
-          ? 'Inspect the Praefurnium wax contract, buy upgrades via Tab, or open the gates'
+          ? 'Inspect the West Hypocaust wax contract, buy upgrades via Tab, or open the Precinct Archway'
           : this.phase === 'open'
-            ? 'Run the baths honestly, or stalk targets through the steam and tunnels'
+            ? 'Run the Bath Roman Baths honestly, or stalk targets through the steam and Great Drain'
             : 'Clean remaining evidence before closing the Dusk Ledger',
     };
   }
@@ -471,7 +471,7 @@ export class BathhouseSimulation {
     const targetHeat = Math.min(1.0, (this.furnaceFuel / 100) * 0.85 + this.bellowsBoost);
     this.furnaceHeat += (targetHeat - this.furnaceHeat) * Math.min(1, dt * 0.8);
 
-    // 2. Room Temperatures & Steam Density (Caldarium Damper + Door Bar trap!)
+    // 2. Room Temperatures & Steam Density across Aquae Sulis (Caldarium Damper + Door Bar trap!)
     const caldDoor = world.doors.get('door_caldarium');
     const doorSealed = caldDoor ? !caldDoor.open || caldDoor.barred : false;
 
@@ -483,13 +483,20 @@ export class BathhouseSimulation {
     caldC.temperature += (caldTargetTemp - caldC.temperature) * Math.min(1, dt * (world.damperClosed ? 0.35 : 0.48));
     caldC.steamDensity = Math.min(1.0, Math.max(0.12, (caldC.temperature - 28) / 34));
 
-    // Heat diffuses naturally from Caldarium -> Tepidarium -> Atrium
-    const tepTarget = 22 + this.furnaceHeat * 14 + (caldC.temperature - 35) * 0.18;
-    world.climates.tepidarium.temperature += (tepTarget - world.climates.tepidarium.temperature) * Math.min(1, dt * 0.25);
-    world.climates.tepidarium.steamDensity = Math.max(0.05, Math.min(0.35, (world.climates.tepidarium.temperature - 28) / 28));
+    // Geothermal King's Spring (natural 46°C mineral water) & open-air Somerset Temple Precinct
+    world.climates.sacred_spring.temperature = 46;
+    world.climates.sacred_spring.steamDensity = 0.48;
+    world.climates.temple_precinct.temperature = this.phase === 'dawn' ? 15 : this.phase === 'dusk' ? 14 : 19;
+    world.climates.temple_precinct.steamDensity = 0.0;
 
-    const atrTarget = 21 + (world.climates.tepidarium.temperature - 22) * 0.25;
+    // Warm mineral water & hypocaust heat across East Baths (Lucas Bath), Great Bath, Circular Bath & Praefurnium
+    const tepTarget = 24 + this.furnaceHeat * 14 + (caldC.temperature - 35) * 0.16;
+    world.climates.tepidarium.temperature += (tepTarget - world.climates.tepidarium.temperature) * Math.min(1, dt * 0.25);
+    world.climates.tepidarium.steamDensity = Math.max(0.06, Math.min(0.35, (world.climates.tepidarium.temperature - 28) / 28));
+
+    const atrTarget = 28 + (world.climates.tepidarium.temperature - 24) * 0.22;
     world.climates.atrium.temperature += (atrTarget - world.climates.atrium.temperature) * Math.min(1, dt * 0.2);
+    world.climates.atrium.steamDensity = 0.14;
     world.climates.frigidarium.temperature = 14 + (1 - (world.pools.get('frigidarium')?.state.valveOpen ? 1 : 0)) * 4;
     world.climates.praefurnium.temperature = 28 + this.furnaceHeat * 34;
 

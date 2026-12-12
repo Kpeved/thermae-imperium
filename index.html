@@ -3,11 +3,11 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Bathkeeper of Rome — Thermae Imperium</title>
+    <title>Aquae Sulis — Roman Baths of Bath · Thermae Imperium</title>
     <link
       rel="icon"
       type="image/svg+xml"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='10' fill='%231c140e'/%3E%3Ccircle cx='32' cy='32' r='22' fill='none' stroke='%23d7a84f' stroke-width='4'/%3E%3Ctext x='32' y='40' text-anchor='middle' font-family='Georgia,serif' font-size='24' font-weight='bold' fill='%23f2ca77'%3ETI%3C/text%3E%3C/svg%3E"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='10' fill='%231c140e'/%3E%3Ccircle cx='32' cy='32' r='22' fill='none' stroke='%23d7a84f' stroke-width='4'/%3E%3Ctext x='32' y='40' text-anchor='middle' font-family='Georgia,serif' font-size='24' font-weight='bold' fill='%23f2ca77'%3EAS%3C/text%3E%3C/svg%3E"
     />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -30,19 +30,19 @@
       <!-- Loading & Title Screen -->
       <div id="title-overlay" class="overlay-screen">
         <div class="title-card">
-          <div class="laurel-crest">SPQR · THERMAE IMPERIUM</div>
-          <h1>BATHKEEPER OF ROME</h1>
+          <div class="laurel-crest">SPQR · AQUAE SULIS · ROMAN BATHS OF BATH</div>
+          <h1>THERMAE IMPERIUM</h1>
           <p class="subtitle">
-            Tend the sunlit marble halls above. Hide your sins in the roaring furnace below.
+            Tend the vaulted Great Bath beneath the Temple of Sulis Minerva. Hide your sins in the roaring West Hypocaust below.
           </p>
           <div id="loading-block">
             <div class="loading-bar-track">
               <div id="loading-bar-fill"></div>
             </div>
-            <div id="loading-status">Awakening the aqueducts & loading Roman stonework…</div>
+            <div id="loading-status">Awakening the King's Spring & loading Aquae Sulis Bath stonework…</div>
           </div>
           <div id="title-actions" class="hidden">
-            <button id="btn-new-game" class="btn-roman btn-primary">Enter the Baths (New Reign)</button>
+            <button id="btn-new-game" class="btn-roman btn-primary">Enter Aquae Sulis (New Reign)</button>
             <button id="btn-continue" class="btn-roman hidden">Continue Saved Shift</button>
             <div class="title-row">
               <label class="quality-select">
@@ -64,6 +64,7 @@
             <span><b>E / LMB</b> Interact / Hold Action</span>
             <span><b>F</b> Drop / Drag Body</span>
             <span><b>1–5</b> Tunic Belt</span>
+            <span><b>O</b> Aerial Overview</span>
             <span><b>Tab</b> Ledger & Skills</span>
             <span><b>Esc</b> Pause</span>
           </div>
@@ -106,16 +107,16 @@
         <!-- Top-Center: Room Climate & Objective -->
         <div id="hud-top-center">
           <div id="hud-room-bar" class="hud-panel room-pill">
-            <span id="hud-room-name" class="roman-heading">GRAND ATRIUM</span>
+            <span id="hud-room-name" class="roman-heading">THE GREAT BATH BASILICA HALL</span>
             <span class="sep">·</span>
-            <span id="hud-room-temp">26°C</span>
+            <span id="hud-room-temp">29°C</span>
             <span class="sep">·</span>
-            <span id="hud-room-clarity">Water 95%</span>
+            <span id="hud-room-clarity">Water 54%</span>
             <span id="hud-room-warning" class="warn-tag hidden"></span>
           </div>
           <div id="hud-mission-box" class="mission-strip">
-            <span id="hud-mission-title" class="mission-title">MISSION I · OPENING DAY</span>
-            <span id="hud-mission-step">Speak with Gaius on the Atrium dais</span>
+            <span id="hud-mission-title" class="mission-title">MISSION I · AQUAE SULIS OPENING</span>
+            <span id="hud-mission-step">Speak with Gaius on the Great Bath South Dais</span>
           </div>
         </div>
 
@@ -132,7 +133,15 @@
             <div class="contract-header">WAX CONTRACT</div>
             <div id="hud-contract-text"></div>
           </div>
-          <button id="btn-phase-advance" class="btn-roman btn-mini hidden">Open the Gates →</button>
+          <div style="display:flex;gap:6px;align-items:center;pointer-events:auto;">
+            <button id="btn-aerial-toggle" class="btn-roman btn-mini" title="Toggle Interactive 360° Aerial Orbit Overview [O]">Overview [O]</button>
+            <button id="btn-phase-advance" class="btn-roman btn-mini hidden">Open the Gates →</button>
+          </div>
+        </div>
+
+        <!-- Aerial Orbit Overview Controls Banner -->
+        <div id="aerial-banner" class="hidden" style="position:absolute;bottom:22px;left:50%;transform:translateX(-50%);pointer-events:none;z-index:22;">
+          <div class="pointer-pill"><b>AQUAE SULIS AERIAL OVERVIEW</b> · Drag to Orbit 360° · Scroll to Zoom · <b>WASD</b> Pan · <b>O / Esc</b> Return</div>
         </div>
 
         <!-- Center Reticle & Tactile KCD Action Ring -->
@@ -187,14 +196,21 @@
         </div>
 
         <!-- Optional Room Tour Bar (visible via ?tour=1 or F9) -->
-        <div id="tour-bar" class="hud-panel hidden" style="position:absolute;bottom:76px;left:50%;transform:translateX(-50%);padding:6px 10px;display:flex;gap:6px;pointer-events:auto;z-index:30;">
-          <button class="btn-roman btn-mini" data-tour="atrium">Atrium</button>
-          <button class="btn-roman btn-mini" data-tour="frigidarium">Frigidarium</button>
-          <button class="btn-roman btn-mini" data-tour="tepidarium">Tepidarium</button>
+        <div id="tour-bar" class="hud-panel hidden" style="position:absolute;bottom:76px;left:50%;transform:translateX(-50%);padding:6px 10px;display:flex;gap:5px;flex-wrap:wrap;justify-content:center;align-items:center;pointer-events:auto;z-index:30;">
+          <button class="btn-roman btn-mini" data-tour="atrium">Great Bath</button>
+          <button class="btn-roman btn-mini" data-tour="gaius">Gaius Dais</button>
+          <button class="btn-roman btn-mini" data-tour="temple_precinct">Temple &amp; Gorgon</button>
+          <button class="btn-roman btn-mini" data-tour="sacred_spring">Sacred Spring</button>
+          <button class="btn-roman btn-mini" data-tour="frigidarium">Circular Bath</button>
+          <button class="btn-roman btn-mini" data-tour="tepidarium">East Baths</button>
           <button class="btn-roman btn-mini" data-tour="caldarium">Caldarium</button>
-          <button class="btn-roman btn-mini" data-tour="praefurnium">Praefurnium</button>
-          <button class="btn-roman btn-mini" data-tour="pugio">Draw Pugio</button>
+          <button class="btn-roman btn-mini" data-tour="laconicum">Laconicum</button>
+          <button class="btn-roman btn-mini" data-tour="praefurnium">Hypocaust</button>
+          <button class="btn-roman btn-mini" data-tour="bridge_river">Bridge &amp; River</button>
+          <button class="btn-roman btn-mini" data-tour="aerial">Aerial</button>
+          <button class="btn-roman btn-mini" data-tour="pugio">Pugio</button>
           <button class="btn-roman btn-mini" data-tour="ledger">Ledger</button>
+          <span id="tour-stats" style="font-size:11px;color:#d9c7a6;margin-left:6px;white-space:nowrap;"></span>
         </div>
       </div>
 

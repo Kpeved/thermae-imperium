@@ -8,6 +8,20 @@ import {
 } from '../world/lightingShader';
 
 export interface PbrMaterialSet {
+  // Authentic Bath Roman Baths (Aquae Sulis) PBR Materials
+  bathLimestone: THREE.MeshStandardMaterial;
+  bathWeatheredStone: THREE.MeshStandardMaterial;
+  bathFlagstone: THREE.MeshStandardMaterial;
+  bathLead: THREE.MeshStandardMaterial;
+  bathOpusSigninum: THREE.MeshStandardMaterial;
+  bathSinterStone: THREE.MeshStandardMaterial;
+  bathGorgonPediment: THREE.MeshStandardMaterial;
+  bathHippocampMosaic: THREE.MeshStandardMaterial;
+  bathTerracottaRoof: THREE.MeshStandardMaterial;
+  bathCofferedVault: THREE.MeshStandardMaterial;
+  bathCarvedFrieze: THREE.MeshStandardMaterial;
+  gildedGold: THREE.MeshStandardMaterial;
+  // Shared classical materials for props & subterranean hypocaust
   travertine: THREE.MeshStandardMaterial;
   travertineFine: THREE.MeshStandardMaterial;
   travertineMolding: THREE.MeshStandardMaterial;
@@ -25,6 +39,16 @@ export interface PbrMaterialSet {
   forgedIron: THREE.MeshStandardMaterial;
   polishedMarble: THREE.MeshStandardMaterial;
   emberGlow: THREE.MeshStandardMaterial;
+  // Sculpted Somerset valley terrain, Roman road & organic 3D foliage PBR materials
+  terrainGrass: THREE.MeshStandardMaterial;
+  terrainRiverbank: THREE.MeshStandardMaterial;
+  terrainCobble: THREE.MeshStandardMaterial;
+  barkOak: THREE.MeshStandardMaterial;
+  barkCypress: THREE.MeshStandardMaterial;
+  leavesOak: THREE.MeshStandardMaterial;
+  leavesCypress: THREE.MeshStandardMaterial;
+  leavesWillow: THREE.MeshStandardMaterial;
+  riverReeds: THREE.MeshStandardMaterial;
 }
 
 export interface LoadedCharacterAsset {
@@ -32,7 +56,27 @@ export interface LoadedCharacterAsset {
   animations: THREE.AnimationClip[];
 }
 
+const BATH_WING_MODELS = [
+  'bath_great_hall',
+  'bath_sacred_spring',
+  'bath_temple_precinct',
+  'bath_west_baths',
+  'bath_east_baths',
+  'bath_subterranean_hypocaust',
+] as const;
+
+const LANDSCAPE_MODELS = [
+  'bath_somerset_landscape',
+  'tree_oak',
+  'tree_cypress',
+  'tree_willow',
+  'bush_hedgerow',
+  'river_reeds',
+] as const;
+
 const ARCH_MODELS = [
+  ...BATH_WING_MODELS,
+  ...LANDSCAPE_MODELS,
   'column_corinthian',
   'arch_colonnade',
   'alcove_niche',
@@ -99,7 +143,7 @@ export class AssetBank {
   ): Promise<void> {
     this.maxAnisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
     const allModels: string[] = [...ARCH_MODELS, ...PROP_MODELS, ...CHAR_MODELS];
-    const totalSteps = 16 + allModels.length;
+    const totalSteps = 34 + allModels.length;
     let done = 0;
 
     const bump = (label: string) => {
@@ -117,7 +161,6 @@ export class AssetBank {
       return tex;
     };
 
-    // Load utility textures first so causticsTex is ready for lightingUniforms!
     const [causticsTex, steamPuffTex, bloodDecalTex, contactShadowTex, edgeAoTex] = await Promise.all([
       loadTex('caustics_tile.png', false, 1, 1),
       loadTex('steam_puff.png', true, 1, 1),
@@ -135,12 +178,13 @@ export class AssetBank {
     this.contactShadowTex = contactShadowTex;
     this.edgeAoTex = edgeAoTex;
     this.lightingUniforms = createSharedLightingUniforms(causticsTex);
-    bump('Loaded optical water caustics & steam shaders…');
+    bump('Loaded optical water caustics & geothermal steam shaders…');
     bump('Loaded grounded contact shadows & edge AO…');
 
     const makeArchPbr = async (
       prefix: string,
       opts: {
+        name?: string;
         repeatX?: number;
         repeatY?: number;
         roughness?: number;
@@ -152,6 +196,7 @@ export class AssetBank {
         wetFloor?: boolean;
         receiveCaustics?: boolean;
         isSubterranean?: boolean;
+        isTerrain?: boolean;
       } = {}
     ): Promise<THREE.MeshStandardMaterial> => {
       const rx = opts.repeatX ?? 1;
@@ -167,8 +212,9 @@ export class AssetBank {
           t.wrapT = THREE.ClampToEdgeWrapping;
         }
       }
-      bump(`Preparing ${prefix.replace('_', ' ')} stonework…`);
+      bump(`Preparing ${prefix.replace(/_/g, ' ')} stonework…`);
       const mat = new THREE.MeshStandardMaterial({
+        name: opts.name ?? prefix,
         color: opts.color ?? 0xffffff,
         map,
         normalMap,
@@ -182,10 +228,48 @@ export class AssetBank {
         wetFloor: opts.wetFloor,
         receiveCaustics: opts.receiveCaustics,
         isSubterranean: opts.isSubterranean,
+        isTerrain: opts.isTerrain,
       });
     };
 
+    const makeFoliagePbr = async (filename: string, name: string, tint = 0xcfd6b8): Promise<THREE.MeshStandardMaterial> => {
+      const tex = await this.textureLoader.loadAsync(`./assets/textures/${filename}`);
+      // CRITICAL: Match Blender glTF 2.0 UV orientation so weeping willow curtains hang downward & river reeds stand upright!
+      tex.flipY = false;
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.wrapS = THREE.ClampToEdgeWrapping;
+      tex.wrapT = THREE.ClampToEdgeWrapping;
+      tex.anisotropy = this.maxAnisotropy;
+      bump(`Preparing ${name.replace(/([A-Z])/g, ' $1').trim().toLowerCase()} foliage…`);
+      const mat = new THREE.MeshStandardMaterial({
+        name,
+        color: tint,
+        map: tex,
+        alphaTest: 0.40,
+        side: THREE.DoubleSide,
+        roughness: 0.78,
+        metalness: 0.0,
+        envMapIntensity: 0.36,
+      });
+      return applyRomanArchitecturalLighting(mat, this.lightingUniforms, {
+        isFoliage: true,
+        windSway: true,
+        foliageTranslucency: true,
+        receiveCaustics: false,
+      });
+    };
+
+    // Load authentic Aquae Sulis Bath stone, Mendip lead, Gorgon pediment, Hippocamp mosaic, Somerset terrain & foliage textures!
     const [
+      bathLimestone,
+      bathWeatheredStone,
+      bathFlagstone,
+      bathLead,
+      bathOpusSigninum,
+      bathSinterStone,
+      bathGorgonPediment,
+      bathHippocampMosaic,
+      bathTerracottaRoof,
       travertine,
       pompeiiFresco,
       mosaicNeptune,
@@ -197,48 +281,111 @@ export class AssetBank {
       opusSectile,
       cedarWood,
       antiqueBronze,
+      terrainGrass,
+      terrainRiverbank,
+      terrainCobble,
+      barkOak,
+      barkCypress,
+      leavesOak,
+      leavesCypress,
+      leavesWillow,
+      riverReeds,
     ] = await Promise.all([
+      makeArchPbr('bath_limestone', { repeatX: 1, repeatY: 1, normalScale: 1.35, roughness: 0.92, envMapIntensity: 0.65 }),
+      makeArchPbr('bath_weathered_stone', { repeatX: 1, repeatY: 1, normalScale: 1.35, roughness: 0.94, envMapIntensity: 0.68, wetFloor: true }),
+      makeArchPbr('bath_flagstone', { repeatX: 1, repeatY: 1, normalScale: 1.35, roughness: 0.85, envMapIntensity: 0.95, wetFloor: true }),
+      makeArchPbr('bath_lead', { repeatX: 1, repeatY: 1, normalScale: 1.45, metalness: 0.45, roughness: 0.72, envMapIntensity: 1.1, wetFloor: true }),
+      makeArchPbr('bath_opus_signinum', { repeatX: 1, repeatY: 1, normalScale: 1.15, roughness: 0.92, envMapIntensity: 0.52 }),
+      makeArchPbr('bath_sinter_stone', { repeatX: 1, repeatY: 1, normalScale: 1.5, roughness: 0.76, envMapIntensity: 0.9, wetFloor: true }),
+      makeArchPbr('bath_gorgon_pediment', { clamp: true, normalScale: 1.85, roughness: 0.88, envMapIntensity: 0.65, receiveCaustics: false }),
+      makeArchPbr('bath_hippocamp_mosaic', { clamp: true, normalScale: 1.35, roughness: 0.65, envMapIntensity: 0.95, wetFloor: true }),
+      makeArchPbr('bath_terracotta_roof', { repeatX: 1, repeatY: 1, normalScale: 1.55, roughness: 0.92, envMapIntensity: 0.55, receiveCaustics: false }),
       makeArchPbr('travertine', { repeatX: 2, repeatY: 2, normalScale: 1.25, envMapIntensity: 0.65 }),
       makeArchPbr('pompeii_fresco', { clamp: true, normalScale: 0.85, envMapIntensity: 0.55 }),
       makeArchPbr('mosaic_neptune', { clamp: true, normalScale: 1.2, roughness: 0.52, envMapIntensity: 0.95, wetFloor: true }),
       makeArchPbr('mosaic_geometric', { repeatX: 3, repeatY: 3, normalScale: 1.15, roughness: 0.58, envMapIntensity: 0.9, wetFloor: true }),
-      makeArchPbr('marble_frieze', { repeatX: 3, repeatY: 1, normalScale: 1.55, envMapIntensity: 0.7 }),
-      makeArchPbr('soot_brick', { repeatX: 2, repeatY: 2, normalScale: 1.5, envMapIntensity: 0.4, receiveCaustics: false, isSubterranean: true }),
+      makeArchPbr('marble_frieze', { repeatX: 1, repeatY: 1, normalScale: 1.55, envMapIntensity: 0.7 }),
+      makeArchPbr('soot_brick', { repeatX: 1, repeatY: 1, normalScale: 1.5, envMapIntensity: 0.42, receiveCaustics: false, isSubterranean: true }),
       makeArchPbr('pool_marble', { repeatX: 2, repeatY: 2, normalScale: 0.95, roughness: 0.34, envMapIntensity: 1.15, wetFloor: true }),
-      makeArchPbr('coffered_ceiling', { repeatX: 3, repeatY: 2, normalScale: 1.45, envMapIntensity: 0.55 }),
+      makeArchPbr('coffered_ceiling', { repeatX: 1, repeatY: 1, normalScale: 1.45, envMapIntensity: 0.55 }),
       makeArchPbr('opus_sectile', { repeatX: 4, repeatY: 4, normalScale: 0.95, roughness: 0.46, envMapIntensity: 1.05, wetFloor: true }),
       makeArchPbr('cedar_wood', { repeatX: 1, repeatY: 1, normalScale: 1.1, envMapIntensity: 0.65, receiveCaustics: false }),
       makeArchPbr('roman_bronze', { repeatX: 1, repeatY: 1, metalness: 0.88, roughness: 0.42, normalScale: 0.95, envMapIntensity: 1.45 }),
+      makeArchPbr('terrain_grass', { name: 'SomersetGrass', repeatX: 1, repeatY: 1, isTerrain: true, receiveCaustics: false, roughness: 0.94, normalScale: 1.25, envMapIntensity: 0.48 }),
+      makeArchPbr('terrain_riverbank', { name: 'SomersetRiverbank', repeatX: 1, repeatY: 1, isTerrain: true, wetFloor: true, receiveCaustics: false, roughness: 0.85, normalScale: 1.35, envMapIntensity: 0.65 }),
+      makeArchPbr('terrain_cobble', { name: 'RomanCobbleRoad', repeatX: 1, repeatY: 1, isTerrain: true, receiveCaustics: false, roughness: 0.88, normalScale: 1.4, envMapIntensity: 0.62 }),
+      makeArchPbr('foliage_bark_oak', { name: 'TreeBarkOak', repeatX: 1, repeatY: 1, receiveCaustics: false, roughness: 0.92, normalScale: 1.4, envMapIntensity: 0.48 }),
+      makeArchPbr('foliage_bark_cypress', { name: 'TreeBarkCypress', repeatX: 1, repeatY: 1, receiveCaustics: false, roughness: 0.90, normalScale: 1.35, envMapIntensity: 0.48 }),
+      makeFoliagePbr('foliage_oak_leaves.png', 'LeavesOak', 0xcbd4b0),
+      makeFoliagePbr('foliage_cypress_leaves.png', 'LeavesCypress', 0xc4d0b2),
+      makeFoliagePbr('foliage_willow_leaves.png', 'LeavesWillow', 0xb6c49a),
+      makeFoliagePbr('foliage_river_reeds.png', 'RiverReeds', 0xc4cea8),
     ]);
 
-    bump('Calibrating Imperial HDR metals & wet marble…');
+    bump('Calibrating Bath honey-limestone, hollow-voussoir vaults & gilded bronze…');
+
+    // Warm Bath-stone tinted coffered barrel vault (hollow terracotta box-flue voussoirs)
+    const bathCofferedVault = applyRomanArchitecturalLighting(
+      new THREE.MeshStandardMaterial({
+        color: 0xe6c8a8,
+        map: cofferedCeiling.map,
+        normalMap: cofferedCeiling.normalMap,
+        normalScale: new THREE.Vector2(1.55, 1.55),
+        roughnessMap: cofferedCeiling.roughnessMap,
+        roughness: 0.92,
+        envMapIntensity: 0.55,
+      }),
+      this.lightingUniforms
+    );
+
+    // Warm honey-gold carved Bath limestone frieze & capitals
+    const bathCarvedFrieze = applyRomanArchitecturalLighting(
+      new THREE.MeshStandardMaterial({
+        color: 0xecd9b8,
+        map: marbleFrieze.map,
+        normalMap: marbleFrieze.normalMap,
+        normalScale: new THREE.Vector2(1.5, 1.5),
+        roughnessMap: marbleFrieze.roughnessMap,
+        roughness: 0.86,
+        envMapIntensity: 0.72,
+      }),
+      this.lightingUniforms
+    );
+
+    // Gilded bronze cult statue of Sulis Minerva inside the Temple cella
+    const gildedGold = applyRomanArchitecturalLighting(
+      new THREE.MeshStandardMaterial({
+        color: 0xf0c252,
+        metalness: 0.94,
+        roughness: 0.24,
+        normalMap: antiqueBronze.normalMap,
+        normalScale: new THREE.Vector2(0.55, 0.55),
+        envMapIntensity: 1.85,
+      }),
+      this.lightingUniforms,
+      { receiveCaustics: false }
+    );
 
     const travertineFine = applyRomanArchitecturalLighting(
       new THREE.MeshStandardMaterial({
-        color: 0xffffff,
-        map: travertine.map?.clone(),
-        normalMap: travertine.normalMap?.clone(),
+        color: 0xefe0c4,
+        map: bathLimestone.map,
+        normalMap: bathLimestone.normalMap,
         normalScale: new THREE.Vector2(1.15, 1.15),
-        roughnessMap: travertine.roughnessMap?.clone(),
+        roughnessMap: bathLimestone.roughnessMap,
         roughness: 0.88,
         envMapIntensity: 0.7,
       }),
       this.lightingUniforms
     );
-    for (const t of [travertineFine.map, travertineFine.normalMap, travertineFine.roughnessMap]) {
-      if (t) {
-        t.repeat.set(1, 1);
-        t.needsUpdate = true;
-      }
-    }
 
     const travertineMolding = applyRomanArchitecturalLighting(
       new THREE.MeshStandardMaterial({
-        color: 0xdccbb0,
-        map: travertineFine.map,
-        normalMap: travertineFine.normalMap,
+        color: 0xe4d1b0,
+        map: bathLimestone.map,
+        normalMap: bathLimestone.normalMap,
         normalScale: new THREE.Vector2(1.0, 1.0),
-        roughness: 0.58,
+        roughness: 0.62,
         envMapIntensity: 0.68,
       }),
       this.lightingUniforms
@@ -259,27 +406,26 @@ export class AssetBank {
 
     const polishedMarble = applyRomanArchitecturalLighting(
       new THREE.MeshStandardMaterial({
-        color: 0xf4ede0,
-        map: travertineFine.map,
-        normalMap: travertineFine.normalMap,
-        normalScale: new THREE.Vector2(0.4, 0.4),
-        roughness: 0.24,
+        color: 0xf4ead6,
+        map: bathLimestone.map,
+        normalMap: bathLimestone.normalMap,
+        normalScale: new THREE.Vector2(0.45, 0.45),
+        roughness: 0.28,
         metalness: 0.04,
-        envMapIntensity: 1.1,
+        envMapIntensity: 1.05,
       }),
       this.lightingUniforms
     );
 
-    // Darkened glistening wet marble along waterlines & pool coping rims (fast MeshStandardMaterial!)
     const wetMarble = applyRomanArchitecturalLighting(
       new THREE.MeshStandardMaterial({
-        color: 0xbcb3a0,
-        map: travertineFine.map,
-        normalMap: travertineFine.normalMap,
-        normalScale: new THREE.Vector2(0.45, 0.45),
-        roughness: 0.11,
+        color: 0xbcb09a,
+        map: bathWeatheredStone.map,
+        normalMap: bathWeatheredStone.normalMap,
+        normalScale: new THREE.Vector2(0.5, 0.5),
+        roughness: 0.14,
         metalness: 0.08,
-        envMapIntensity: 1.45,
+        envMapIntensity: 1.35,
       }),
       this.lightingUniforms
     );
@@ -292,6 +438,18 @@ export class AssetBank {
     });
 
     this.materials = {
+      bathLimestone,
+      bathWeatheredStone,
+      bathFlagstone,
+      bathLead,
+      bathOpusSigninum,
+      bathSinterStone,
+      bathGorgonPediment,
+      bathHippocampMosaic,
+      bathTerracottaRoof,
+      bathCofferedVault,
+      bathCarvedFrieze,
+      gildedGold,
       travertine,
       travertineFine,
       travertineMolding,
@@ -309,6 +467,15 @@ export class AssetBank {
       forgedIron,
       polishedMarble,
       emberGlow,
+      terrainGrass,
+      terrainRiverbank,
+      terrainCobble,
+      barkOak,
+      barkCypress,
+      leavesOak,
+      leavesCypress,
+      leavesWillow,
+      riverReeds,
     };
 
     const batchSize = 6;
@@ -318,14 +485,17 @@ export class AssetBank {
         slice.map(async (name) => {
           try {
             const gltf = await this.gltfLoader.loadAsync(`./assets/models/${name}.glb`);
-            // Cast shadows cleanly on columns, arches, statues, benches, and characters!
+            const isBathWing = name.startsWith('bath_');
+            const isTreeOrBush = name.startsWith('tree_') || name.startsWith('bush_');
             const shouldCast =
+              isBathWing ||
+              isTreeOrBush ||
               name === 'column_corinthian' ||
               name === 'arch_colonnade' ||
               name === 'statue_classical' ||
               name === 'brazier_iron' ||
               name === 'hypocaust_pilae';
-            this.enhanceGltfMaterials(gltf.scene, name.startsWith('char_'), shouldCast);
+            this.enhanceGltfMaterials(gltf.scene, name.startsWith('char_'), shouldCast, name === 'bath_somerset_landscape');
             this.gltfCache.set(name, gltf);
           } catch (err) {
             console.warn(`[AssetBank] Failed to load ${name}.glb`, err);
@@ -336,7 +506,12 @@ export class AssetBank {
     }
   }
 
-  private enhanceGltfMaterials(root: THREE.Object3D, isCharacter: boolean, castShadow = false): void {
+  private enhanceGltfMaterials(
+    root: THREE.Object3D,
+    isCharacter: boolean,
+    castShadow = false,
+    isLandscape = false
+  ): void {
     root.traverse((obj) => {
       if (!(obj instanceof THREE.Mesh)) return;
       obj.castShadow = isCharacter || castShadow;
@@ -344,12 +519,20 @@ export class AssetBank {
 
       const mat = obj.material;
       if (!(mat instanceof THREE.MeshStandardMaterial)) return;
-      const mName = (mat.name || '').toLowerCase();
+      const rawName = mat.name || '';
+      const mName = rawName.toLowerCase();
+      obj.userData.sourceMaterial = rawName;
 
       if (isCharacter) {
-        // Fast MeshStandardMaterial with localized firelight, pool caustics & warm skin wrap!
         const isSkin = mName.includes('skin') || mName.includes('face');
-        if (mName.includes('lorica') || mName.includes('bronze') || mName.includes('gold') || mName.includes('steel') || mName.includes('helmet') || mName.includes('greave')) {
+        if (
+          mName.includes('lorica') ||
+          mName.includes('bronze') ||
+          mName.includes('gold') ||
+          mName.includes('steel') ||
+          mName.includes('helmet') ||
+          mName.includes('greave')
+        ) {
           mat.envMapIntensity = 1.55;
         } else if (isSkin) {
           mat.roughness = Math.min(0.62, Math.max(0.42, mat.roughness));
@@ -365,14 +548,61 @@ export class AssetBank {
         return;
       }
 
-      if (mName.includes('travertine') || mName.includes('carvedmarble')) {
+      // Bind sculpted Somerset terrain, Roman road & organic 3D foliage Blender materials!
+      if (mName.includes('somersetgrass')) {
+        obj.material = this.materials.terrainGrass;
+        if (isLandscape) obj.castShadow = false;
+      } else if (mName.includes('somersetriverbank')) {
+        obj.material = this.materials.terrainRiverbank;
+        if (isLandscape) obj.castShadow = false;
+      } else if (mName.includes('romancobbleroad')) {
+        obj.material = this.materials.terrainCobble;
+        if (isLandscape) obj.castShadow = false;
+      } else if (mName.includes('treebarkoak')) {
+        obj.material = this.materials.barkOak;
+      } else if (mName.includes('treebarkcypress')) {
+        obj.material = this.materials.barkCypress;
+      } else if (mName.includes('leavesoak')) {
+        obj.material = this.materials.leavesOak;
+      } else if (mName.includes('leavescypress')) {
+        obj.material = this.materials.leavesCypress;
+      } else if (mName.includes('leaveswillow')) {
+        obj.material = this.materials.leavesWillow;
+      } else if (mName.includes('riverreeds')) {
+        obj.material = this.materials.riverReeds;
+      } else if (mName.includes('bathlimestone')) {
+        // Bind authentic Aquae Sulis Blender materials to our custom Bath PBR shader sets!
+        obj.material = this.materials.bathLimestone;
+      } else if (mName.includes('bathweatheredstone')) {
+        obj.material = this.materials.bathWeatheredStone;
+      } else if (mName.includes('bathflagstone')) {
+        obj.material = this.materials.bathFlagstone;
+      } else if (mName.includes('bathmendiplead')) {
+        obj.material = this.materials.bathLead;
+      } else if (mName.includes('bathopussigninum')) {
+        obj.material = this.materials.bathOpusSigninum;
+      } else if (mName.includes('bathsinterstone')) {
+        obj.material = this.materials.bathSinterStone;
+      } else if (mName.includes('bathcofferedvault')) {
+        obj.material = this.materials.bathCofferedVault;
+      } else if (mName.includes('bathterracottaroof')) {
+        obj.material = this.materials.bathTerracottaRoof;
+      } else if (mName.includes('bathgorgonpediment')) {
+        obj.material = this.materials.bathGorgonPediment;
+      } else if (mName.includes('bathhippocampmosaic')) {
+        obj.material = this.materials.bathHippocampMosaic;
+      } else if (mName.includes('bathcarvedfrieze')) {
+        obj.material = this.materials.bathCarvedFrieze;
+      } else if (mName.includes('bathsootbrick') || mName.includes('sootbrick')) {
+        obj.material = this.materials.sootBrick;
+      } else if (mName.includes('gildedgold')) {
+        obj.material = this.materials.gildedGold;
+      } else if (mName.includes('bathcedarwood') || mName.includes('cedar')) {
+        obj.material = this.materials.cedarWood;
+      } else if (mName.includes('travertine') || mName.includes('carvedmarble')) {
         obj.material = this.materials.travertineFine;
       } else if (mName.includes('polishedmarble')) {
         obj.material = this.materials.polishedMarble;
-      } else if (mName.includes('sootbrick')) {
-        obj.material = this.materials.sootBrick;
-      } else if (mName.includes('cedar')) {
-        obj.material = this.materials.cedarWood;
       } else if (mName.includes('antiquebronze')) {
         obj.material = this.materials.antiqueBronze;
       } else if (mName.includes('forgediron')) {
@@ -431,7 +661,6 @@ export class AssetBank {
     repeatY: number
   ): THREE.MeshStandardMaterial {
     const mat = base.clone();
-    // Preserve custom GLSL architectural GI shader injection on cloned tiled materials!
     mat.onBeforeCompile = base.onBeforeCompile;
     mat.customProgramCacheKey = base.customProgramCacheKey;
     if (base.map) {

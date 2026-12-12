@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { AssetBank } from '../core/assets';
+import { ArchModelName, AssetBank } from '../core/assets';
 import {
   BloodStain,
   CubbySlotState,
@@ -24,11 +24,18 @@ import {
   UPPER_Y,
 } from './blueprint';
 import { createSoftParticleTexture, MediterraneanSkyDome, SunlitDustMotes } from './environment';
-import { createFlameMaterial, createGodRayMaterial, createRomanWaterMaterial, SteamField } from './shaders';
+import {
+  createFlameMaterial,
+  createGodRayMaterial,
+  createRiverAvonMaterial,
+  createRomanWaterMaterial,
+  SteamField,
+} from './shaders';
 
 export interface DoorRuntime {
   spec: DoorSpec;
   pivot: THREE.Object3D;
+  pivotRight?: THREE.Object3D;
   barMesh?: THREE.Object3D;
   open: boolean;
   barred: boolean;
@@ -40,6 +47,7 @@ export interface PoolRuntime {
   rect: PoolRect;
   state: PoolState;
   waterMesh: THREE.Mesh;
+  extraWaterMesh?: THREE.Mesh;
   waterMat: THREE.ShaderMaterial;
   valveWheel?: THREE.Object3D;
   waterJet?: THREE.Mesh;
@@ -90,8 +98,8 @@ interface BatchBucket {
 }
 
 /**
- * Merges dozens of static architectural boxes/planes sharing the same material & shadow flags
- * into a single WebGL draw call, cutting total scene draw calls by ~75% without changing visuals.
+ * Merges static auxiliary geometry sharing the same material & shadow flags
+ * into a single WebGL draw call to keep frame times fast alongside the 6 Aquae Sulis .glb wings.
  */
 class StaticBatcher {
   private buckets = new Map<string, BatchBucket>();
@@ -121,7 +129,6 @@ class StaticBatcher {
     }
     const g = geo.index ? geo.toNonIndexed() : geo.clone();
     geo.dispose();
-    // Ensure consistent attribute set (position, normal, uv) for safe merging
     for (const attr of Object.keys(g.attributes)) {
       if (attr !== 'position' && attr !== 'normal' && attr !== 'uv') {
         g.deleteAttribute(attr);
@@ -150,42 +157,6 @@ class StaticBatcher {
   }
 }
 
-function makeWorldBoxGeo(
-  w: number,
-  h: number,
-  d: number,
-  mat: THREE.Material,
-  tileU = 3.2,
-  tileV = tileU,
-  stretchV = false
-): THREE.BoxGeometry {
-  const geo = new THREE.BoxGeometry(w, h, d);
-  const std = mat as THREE.MeshStandardMaterial;
-  const rx = std.map?.repeat.x ?? 1;
-  const ry = std.map?.repeat.y ?? 1;
-  const uv = geo.getAttribute('uv') as THREE.BufferAttribute;
-  // BoxGeometry face order: 0:+X (d,h), 1:-X (d,h), 2:+Y (w,d), 3:-Y (w,d), 4:+Z (w,h), 5:-Z (w,h)
-  const faceSpans: Array<[number, number]> = [
-    [d, h],
-    [d, h],
-    [w, d],
-    [w, d],
-    [w, h],
-    [w, h],
-  ];
-  for (let f = 0; f < 6; f++) {
-    const [su, sv] = faceSpans[f];
-    const mulU = Math.max(0.25, su / tileU) / rx;
-    const mulV = (stretchV ? 1.0 : Math.max(0.25, sv / tileV)) / ry;
-    for (let v = 0; v < 4; v++) {
-      const idx = f * 4 + v;
-      uv.setXY(idx, uv.getX(idx) * mulU, uv.getY(idx) * mulV);
-    }
-  }
-  uv.needsUpdate = true;
-  return geo;
-}
-
 export class BathhouseWorld {
   public group = new THREE.Group();
   public upperGroup = new THREE.Group();
@@ -194,8 +165,10 @@ export class BathhouseWorld {
   public doors = new Map<string, DoorRuntime>();
   public pools = new Map<string, PoolRuntime>();
   public climates: Record<RoomId, RoomClimate> = {
-    atrium: { temperature: 25, steamDensity: 0.03 },
-    frigidarium: { temperature: 16, steamDensity: 0.0 },
+    atrium: { temperature: 29, steamDensity: 0.14 },
+    sacred_spring: { temperature: 45, steamDensity: 0.48 },
+    temple_precinct: { temperature: 18, steamDensity: 0.0 },
+    frigidarium: { temperature: 15, steamDensity: 0.0 },
     tepidarium: { temperature: 34, steamDensity: 0.14 },
     caldarium: { temperature: 44, steamDensity: 0.56 },
     praefurnium: { temperature: 48, steamDensity: 0.08 },
@@ -225,12 +198,16 @@ export class BathhouseWorld {
   public sunLight!: THREE.DirectionalLight;
   public hemiLight!: THREE.HemisphereLight;
   public furnaceLight!: THREE.PointLight;
-  private sunDir = new THREE.Vector3(0.42, 0.88, 0.24).normalize();
+  private sunDir = new THREE.Vector3(0.42, 0.86, 0.28).normalize();
   private godRayShafts: Array<{ mesh: THREE.Mesh; mat: THREE.ShaderMaterial; topPos: THREE.Vector3; len: number }> = [];
   private flameMat!: THREE.ShaderMaterial;
   private skyDome!: MediterraneanSkyDome;
   private dustMotes!: SunlitDustMotes;
   private contactShadowMat!: THREE.MeshBasicMaterial;
+  private sacredSpringWaterMat!: THREE.ShaderMaterial;
+  private springOverflowJet?: THREE.Mesh;
+  private greatBathSteam!: SteamField;
+  private sacredSpringSteam!: SteamField;
   private caldariumSteam!: SteamField;
   private tepidariumSteam!: SteamField;
   private furnaceSparks!: THREE.Points;
@@ -240,6 +217,10 @@ export class BathhouseWorld {
   public colliders: Array<{ x: number; z: number; r: number; yMin: number; yMax: number }> = [];
 
   private assets: AssetBank;
+  private wingGroups = new Map<string, THREE.Object3D>();
+  private landscapeGroup = new THREE.Group();
+  private riverAvonMat?: THREE.ShaderMaterial;
+  private shadowModeAerial = false;
   private upperBatch = new StaticBatcher();
   private subBatch = new StaticBatcher();
   private tmpVecA = new THREE.Vector3();
@@ -250,6 +231,7 @@ export class BathhouseWorld {
     this.assets = assets;
     this.group.add(this.upperGroup);
     this.group.add(this.subGroup);
+    this.upperGroup.add(this.landscapeGroup);
 
     this.flameMat = createFlameMaterial();
     this.contactShadowMat = new THREE.MeshBasicMaterial({
@@ -261,15 +243,15 @@ export class BathhouseWorld {
     });
 
     this.buildLighting();
-    this.buildUpperRooms();
-    this.buildSubterraneanPraefurnium();
-    this.buildServiceTunnels();
+    this.buildAquaeSulisArchitecture();
+    this.buildSomersetLandscapeAndForest();
+    this.buildSubterraneanProps();
     this.buildPools();
     this.buildDoors();
-    this.buildArchitectureAndProps();
+    this.buildPropsAndFixtures();
     this.buildAtmosphericEffects();
 
-    // Flush merged static geometry batches into upperGroup & subGroup (~450 -> ~110 draw calls!)
+    // Flush merged static flames, contact shadows, sconces & auxiliary meshes into single draw calls
     this.upperBatch.flush(this.upperGroup);
     this.subBatch.flush(this.subGroup);
 
@@ -278,30 +260,31 @@ export class BathhouseWorld {
   }
 
   private buildLighting(): void {
-    // Deep cool Mediterranean shadow hemisphere so shadowed colonnades & vaults have sculptural relief!
-    this.hemiLight = new THREE.HemisphereLight(0x88b4e8, 0x3b281c, 0.22);
+    // Crisp Romano-British sky bounce with warm Bath limestone shadow fill
+    this.hemiLight = new THREE.HemisphereLight(0x8bb6e4, 0x453522, 0.28);
     this.group.add(this.hemiLight);
 
-    // Blazing warm Mediterranean sun with tight player-following 2048x2048 shadow frustum (~1.3cm texel precision!)
-    this.sunLight = new THREE.DirectionalLight(0xffdf9e, 3.6);
-    this.sunLight.position.set(12, 24, 8);
+    // Golden sun with a wide 38m x 38m player-following 2048x2048 shadow frustum (~1.8cm texels!)
+    // Dynamically expands to 136m x 136m in Aerial Overview so the entire complex, bridge & forest cast cohesive shadows!
+    this.sunLight = new THREE.DirectionalLight(0xffe2a8, 3.6);
+    this.sunLight.position.set(16, 30, 12);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(2048, 2048);
     this.sunLight.shadow.camera.near = 1;
-    this.sunLight.shadow.camera.far = 48;
-    this.sunLight.shadow.camera.left = -13.5;
-    this.sunLight.shadow.camera.right = 13.5;
-    this.sunLight.shadow.camera.top = 13.5;
-    this.sunLight.shadow.camera.bottom = -13.5;
-    this.sunLight.shadow.bias = -0.00035;
-    this.sunLight.shadow.normalBias = 0.028;
-    this.sunLight.shadow.radius = 2.6;
+    this.sunLight.shadow.camera.far = 76;
+    this.sunLight.shadow.camera.left = -19.0;
+    this.sunLight.shadow.camera.right = 19.0;
+    this.sunLight.shadow.camera.top = 19.0;
+    this.sunLight.shadow.camera.bottom = -19.0;
+    this.sunLight.shadow.bias = -0.0004;
+    this.sunLight.shadow.normalBias = 0.032;
+    this.sunLight.shadow.radius = 2.4;
     this.group.add(this.sunLight);
     this.group.add(this.sunLight.target);
 
-    // Subterranean shadow-casting roaring furnace firebox light (ONLY active when underground!)
+    // Subterranean shadow-casting roaring West Hypocaust furnace light (active only underground!)
     this.furnaceLight = new THREE.PointLight(0xff5e14, 34.0, 22, 1.4);
-    this.furnaceLight.position.set(0, SUB_Y + 1.15, -13.85);
+    this.furnaceLight.position.set(-32.15, SUB_Y + 1.18, 0.0);
     this.furnaceLight.castShadow = true;
     this.furnaceLight.shadow.mapSize.set(512, 512);
     this.furnaceLight.shadow.camera.near = 0.3;
@@ -313,263 +296,113 @@ export class BathhouseWorld {
   }
 
   /**
-   * Level visibility culling + dynamic light toggling:
-   * Upstairs skips subterranean brick/furnace shadow map; Praefurnium skips sunlit marble halls & sun shadow map!
+   * Level & portal-aware wing + Somerset landscape visibility culling + dynamic light toggling:
+   * - Upstairs skips subterranean brick/furnace shadow map; Praefurnium skips sunlit Bath-stone halls!
+   * - Keeps Somerset valley, River Avon & instanced forest visible in temple_precinct, sacred_spring,
+   *   atrium (glimpsed through Great Bath clerestory windows!), and ALWAYS in aerial mode, while
+   *   culling it inside enclosed rooms (frigidarium, caldarium, tepidarium, praefurnium, tunnel)!
    */
-  public setActiveLevel(roomId: RoomId): void {
+  public setActiveLevel(roomId: RoomId, cameraY = 0, cameraX = 0, cameraZ = 0): void {
     const inPraefurnium = roomId === 'praefurnium';
     const inTunnel = roomId === 'tunnel';
+    const isAerial = cameraY > 6.0;
+    const isExteriorGround =
+      roomId === 'temple_precinct' && (cameraX > 8.0 || cameraX < -24.5 || cameraZ < -40.2);
+    const showAllWings = isAerial || isExteriorGround;
     const anyServiceDoorOpen =
-      (this.doors.get('door_staff_a')?.angle ?? 0) > 0.05 ||
-      (this.doors.get('door_staff_b')?.angle ?? 0) > 0.05 ||
-      (this.doors.get('door_caldarium_furnace')?.angle ?? 0) > 0.05;
+      (this.doors.get('door_staff_atrium')?.angle ?? 0) > 0.05 ||
+      (this.doors.get('door_staff_tepidarium')?.angle ?? 0) > 0.05 ||
+      (this.doors.get('door_staff_caldarium')?.angle ?? 0) > 0.05;
 
-    this.upperGroup.visible = !inPraefurnium;
-    this.subGroup.visible = inPraefurnium || inTunnel || anyServiceDoorOpen;
+    this.upperGroup.visible = !inPraefurnium || isAerial;
+    this.subGroup.visible = !isAerial && (inPraefurnium || inTunnel || anyServiceDoorOpen);
 
-    this.sunLight.visible = !inPraefurnium;
-    this.furnaceLight.visible = inPraefurnium || inTunnel;
+    this.sunLight.visible = !inPraefurnium || isAerial;
+    this.furnaceLight.visible = !isAerial && (inPraefurnium || inTunnel);
+
+    if (this.upperGroup.visible) {
+      const setWing = (name: string, vis: boolean) => {
+        const w = this.wingGroups.get(name);
+        if (w) w.visible = vis;
+      };
+      setWing('bath_great_hall', true);
+      setWing('bath_temple_precinct', showAllWings || roomId === 'temple_precinct' || roomId === 'sacred_spring');
+      setWing(
+        'bath_sacred_spring',
+        showAllWings || roomId === 'sacred_spring' || roomId === 'temple_precinct' || roomId === 'atrium'
+      );
+      setWing('bath_west_baths', showAllWings || roomId === 'frigidarium' || roomId === 'caldarium' || roomId === 'atrium');
+      setWing('bath_east_baths', showAllWings || roomId === 'tepidarium' || roomId === 'atrium');
+
+      this.landscapeGroup.visible =
+        isAerial || roomId === 'temple_precinct' || roomId === 'sacred_spring' || roomId === 'atrium';
+    } else {
+      this.landscapeGroup.visible = false;
+    }
   }
 
   /**
-   * Snaps the tight 27m x 27m sun shadow frustum around the player to exact shadow-map texel steps
-   * so fluted columns, arches, statues, skylight bronze bars, and Romans cast razor-sharp, jitter-free shadows!
+   * Dynamically manages the directional sun shadow frustum:
+   * - Ground level: razor-sharp 38m x 38m frustum texel-snapped around the player (~1.8cm texels!).
+   * - Aerial Overview (cameraY > 6.0): expansive 136m x 136m frustum (-68..+68, far = 160, centered on (-4, 0, -14))
+   *   so the entire Aquae Sulis complex, Temple of Sulis Minerva, 3-arch Roman Bridge & woodland cast cohesive shadows!
    */
-  public updateSunShadowFocus(focusPos: THREE.Vector3): void {
+  public updateSunShadowFocus(focusPos: THREE.Vector3, isAerial = false): void {
+    const cam = this.sunLight.shadow.camera;
+    if (isAerial !== this.shadowModeAerial) {
+      this.shadowModeAerial = isAerial;
+      if (isAerial) {
+        cam.left = -68.0;
+        cam.right = 68.0;
+        cam.top = 68.0;
+        cam.bottom = -68.0;
+        cam.near = 1.0;
+        cam.far = 160.0;
+        this.sunLight.shadow.bias = -0.0006;
+        this.sunLight.shadow.normalBias = 0.062;
+      } else {
+        cam.left = -19.0;
+        cam.right = 19.0;
+        cam.top = 19.0;
+        cam.bottom = -19.0;
+        cam.near = 1.0;
+        cam.far = 76.0;
+        this.sunLight.shadow.bias = -0.0004;
+        this.sunLight.shadow.normalBias = 0.032;
+      }
+      cam.updateProjectionMatrix();
+    }
+
+    if (isAerial) {
+      const ax = -4.0;
+      const az = -14.0;
+      this.sunLight.target.position.set(ax, 0.0, az);
+      this.sunLight.position.set(
+        ax + this.sunDir.x * 72,
+        this.sunDir.y * 72,
+        az + this.sunDir.z * 72
+      );
+      this.sunLight.target.updateMatrixWorld();
+      return;
+    }
+
     const mapW = this.sunLight.shadow.mapSize.x || 2048;
-    const frustumSpan = 27.0;
+    const frustumSpan = 38.0;
     const texelSize = frustumSpan / mapW;
     const sx = Math.round(focusPos.x / texelSize) * texelSize;
     const sz = Math.round(focusPos.z / texelSize) * texelSize;
-    this.sunLight.target.position.set(sx, 0, sz);
+    this.sunLight.target.position.set(sx, 2.0, sz);
     this.sunLight.position.set(
-      sx + this.sunDir.x * 24,
-      this.sunDir.y * 24,
-      sz + this.sunDir.z * 24
+      sx + this.sunDir.x * 32,
+      2.0 + this.sunDir.y * 32,
+      sz + this.sunDir.z * 32
     );
     this.sunLight.target.updateMatrixWorld();
   }
 
-  private addUpperBox(
-    w: number,
-    h: number,
-    d: number,
-    x: number,
-    y: number,
-    z: number,
-    mat: THREE.Material,
-    castShadow = false,
-    receiveShadow = true,
-    tileU = 3.2,
-    tileV = tileU,
-    stretchV = false,
-    rx = 0,
-    ry = 0,
-    rz = 0
-  ): void {
-    const geo = makeWorldBoxGeo(w, h, d, mat, tileU, tileV, stretchV);
-    this.upperBatch.add(geo, mat, x, y, z, rx, ry, rz, castShadow, receiveShadow);
-  }
-
-  private addSubBox(
-    w: number,
-    h: number,
-    d: number,
-    x: number,
-    y: number,
-    z: number,
-    mat: THREE.Material,
-    castShadow = false,
-    receiveShadow = true,
-    tileU = 3.0,
-    tileV = tileU,
-    rx = 0,
-    ry = 0,
-    rz = 0
-  ): void {
-    const geo = makeWorldBoxGeo(w, h, d, mat, tileU, tileV, false);
-    this.subBatch.add(geo, mat, x, y, z, rx, ry, rz, castShadow, receiveShadow);
-  }
-
-  private addFloorDeckWithCutout(
-    minX: number,
-    maxX: number,
-    minZ: number,
-    maxZ: number,
-    cutouts: Array<{ minX: number; maxX: number; minZ: number; maxZ: number }>,
-    y: number,
-    mat: THREE.Material,
-    castShadow = false,
-    tileMeters = 4.0
-  ): void {
-    const xs = Array.from(new Set([minX, maxX, ...cutouts.flatMap((c) => [c.minX, c.maxX])])).sort((a, b) => a - b);
-    const zs = Array.from(new Set([minZ, maxZ, ...cutouts.flatMap((c) => [c.minZ, c.maxZ])])).sort((a, b) => a - b);
-
-    for (let xi = 0; xi < xs.length - 1; xi++) {
-      for (let zi = 0; zi < zs.length - 1; zi++) {
-        const x0 = xs[xi];
-        const x1 = xs[xi + 1];
-        const z0 = zs[zi];
-        const z1 = zs[zi + 1];
-        const cx = (x0 + x1) * 0.5;
-        const cz = (z0 + z1) * 0.5;
-        const insideCutout = cutouts.some((c) => cx > c.minX && cx < c.maxX && cz > c.minZ && cz < c.maxZ);
-        if (insideCutout) continue;
-        const w = x1 - x0;
-        const d = z1 - z0;
-        this.addUpperBox(w, 0.24, d, cx, y - 0.12, cz, mat, castShadow, true, tileMeters, tileMeters);
-      }
-    }
-  }
-
-  /**
-   * Monumental coffered Roman barrel vault that blocks sunlight everywhere EXCEPT through a real
-   * framed bronze-lattice clerestory skylight bay, carving crisp diagonal sunbeams into each chamber!
-   */
-  private addBarrelVault(
-    cx: number,
-    cz: number,
-    spanWidth: number,
-    length: number,
-    springY: number,
-    axis: 'x' | 'z',
-    mat: THREE.MeshStandardMaterial,
-    ribMat: THREE.MeshStandardMaterial,
-    skylightOffsetAlongAxis = 0,
-    skylightLen = 3.2,
-    openThetaStart = Math.PI * 0.28,
-    openThetaEnd = Math.PI * 0.62
-  ): void {
-    const radius = spanWidth * 0.5;
-    const vaultMat = this.assets.makeTiledMaterial(
-      mat,
-      Math.max(2, Math.round(spanWidth / 3)),
-      Math.max(2, Math.round(length / 3))
-    );
-    vaultMat.side = THREE.BackSide;
-    vaultMat.shadowSide = THREE.DoubleSide;
-
-    const addShell = (segLen: number, axisOffset: number, tStart: number, tLen: number) => {
-      if (segLen <= 0.1 || tLen <= 0.02) return;
-      const radialSegs = Math.max(6, Math.round((tLen / Math.PI) * 24));
-      const geo = new THREE.CylinderGeometry(radius, radius, segLen, radialSegs, 1, true, tStart, tLen);
-      const mesh = new THREE.Mesh(geo, vaultMat);
-      if (axis === 'z') {
-        mesh.rotation.x = Math.PI / 2;
-        mesh.rotation.y = Math.PI / 2;
-        mesh.position.set(cx, springY, cz + axisOffset);
-      } else {
-        mesh.rotation.z = Math.PI / 2;
-        mesh.position.set(cx + axisOffset, springY, cz);
-      }
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      this.upperGroup.add(mesh);
-    };
-
-    // Split along axis around the open clerestory skylight bay: [negEnd .. bayMin] [bayMin .. bayMax] [bayMax .. posEnd]
-    const halfL = length * 0.5;
-    const bayMin = Math.max(-halfL + 1.0, skylightOffsetAlongAxis - skylightLen * 0.5);
-    const bayMax = Math.min(halfL - 1.0, skylightOffsetAlongAxis + skylightLen * 0.5);
-    const negLen = bayMin - -halfL;
-    const posLen = halfL - bayMax;
-    const actualBayLen = bayMax - bayMin;
-    const actualBayCenter = (bayMin + bayMax) * 0.5;
-
-    // 1. Solid coffered vault end-bays
-    addShell(negLen, -halfL + negLen * 0.5, 0, Math.PI);
-    addShell(posLen, bayMax + posLen * 0.5, 0, Math.PI);
-
-    // 2. Haunches flanking the open clerestory skylight crown
-    addShell(actualBayLen, actualBayCenter, 0, openThetaStart);
-    addShell(actualBayLen, actualBayCenter, openThetaEnd, Math.PI - openThetaEnd);
-
-    // 3. Sculpted travertine transverse vault ribs framing the skylight bay + vault rhythm
-    const ribOffsets = [-halfL + 0.15, bayMin, bayMax, halfL - 0.15];
-    for (const offset of ribOffsets) {
-      const ribGeo = new THREE.TorusGeometry(radius - 0.08, 0.15, 10, 24, Math.PI);
-      const rib = new THREE.Mesh(ribGeo, ribMat);
-      if (axis === 'z') {
-        rib.position.set(cx, springY, cz + offset);
-      } else {
-        rib.rotation.y = Math.PI / 2;
-        rib.position.set(cx + offset, springY, cz);
-      }
-      rib.castShadow = true;
-      rib.receiveShadow = true;
-      this.upperGroup.add(rib);
-    }
-
-    // 4. Bronze transennae lattice bars spanning the clerestory skylight (casts realistic architectural shadow bars!)
-    const bronze = this.assets.materials.antiqueBronze;
-    for (const tFrac of [0.33, 0.67]) {
-      const theta = openThetaStart + (openThetaEnd - openThetaStart) * tFrac;
-      const archR = radius - 0.08;
-      const barY = springY + Math.sin(theta) * archR;
-      const barAcross = Math.cos(theta) * archR;
-      if (axis === 'x') {
-        this.addUpperBox(actualBayLen + 0.1, 0.08, 0.08, cx + actualBayCenter, barY, cz + barAcross, bronze, true, false, 1, 1);
-      } else {
-        this.addUpperBox(0.08, 0.08, actualBayLen + 0.1, cx + barAcross, barY, cz + actualBayCenter, bronze, true, false, 1, 1);
-      }
-    }
-
-    // 5. Tympanum end-wall lunettes (solid double-sided shadow casters so zero stray sunlight leaks in!)
-    const lunetteGeo = new THREE.CircleGeometry(radius, 24, 0, Math.PI);
-    const lunetteMat = ribMat.clone();
-    lunetteMat.onBeforeCompile = ribMat.onBeforeCompile;
-    lunetteMat.customProgramCacheKey = ribMat.customProgramCacheKey;
-    lunetteMat.side = THREE.DoubleSide;
-    lunetteMat.shadowSide = THREE.DoubleSide;
-    for (const dir of [-1, 1]) {
-      const lun = new THREE.Mesh(lunetteGeo, lunetteMat);
-      if (axis === 'z') {
-        lun.position.set(cx, springY, cz + dir * (length * 0.5 - 0.05));
-      } else {
-        lun.rotation.y = Math.PI / 2;
-        lun.position.set(cx + dir * (length * 0.5 - 0.05), springY, cz);
-      }
-      lun.castShadow = true;
-      lun.receiveShadow = true;
-      this.upperGroup.add(lun);
-    }
-  }
-
-  private addFrescoWallPanel(x: number, y: number, z: number, w: number, h: number, rotY: number): void {
-    // Fresco mural plane batched into ONE draw call
-    const plane = new THREE.PlaneGeometry(w, h);
-    this.upperBatch.add(plane, this.assets.materials.pompeiiFresco, x, y, z, 0, rotY, 0, false, true);
-
-    // Carved Roman travertine architectural frame around every fresco mural (batched!)
-    const trim = this.assets.materials.travertineMolding;
-    const border = 0.13;
-    const depth = 0.09;
-    const cos = Math.cos(rotY);
-    const sin = Math.sin(rotY);
-    const addLocal = (bw: number, bh: number, bd: number, lx: number, ly: number, lz: number) => {
-      const wx = x + lx * cos + lz * sin;
-      const wz = z - lx * sin + lz * cos;
-      const geo = makeWorldBoxGeo(bw, bh, bd, trim, 2.0, 2.0);
-      this.upperBatch.add(geo, trim, wx, y + ly, wz, 0, rotY, 0, false, true);
-    };
-    addLocal(w + border * 2.2, border, depth, 0, h * 0.5 + border * 0.45, 0.03);
-    addLocal(w + border * 2.2, border * 1.15, depth * 1.15, 0, -h * 0.5 - border * 0.5, 0.035);
-    addLocal(border, h, depth, -w * 0.5 - border * 0.45, 0, 0.03);
-    addLocal(border, h, depth, w * 0.5 + border * 0.45, 0, 0.03);
-  }
-
   private addContactShadow(x: number, y: number, z: number, rx: number, rz = rx): void {
     const geo = new THREE.PlaneGeometry(rx * 2, rz * 2);
-    this.upperBatch.add(geo, this.contactShadowMat, x, y + 0.012, z, -Math.PI / 2, 0, 0, false, false);
-  }
-
-  private addBaseboard(x: number, z: number, length: number, rotY: number): void {
-    // Floor-wall crevice AO is now rendered smoothly inside lightingShader.ts with 0 draw calls!
-    const sin = Math.sin(rotY);
-    const cos = Math.cos(rotY);
-    const wx = x + 0.05 * sin;
-    const wz = z + 0.05 * cos;
-    this.addUpperBox(length, 0.24, 0.11, wx, UPPER_Y + 0.12, wz, this.assets.materials.travertineMolding, false, true, 2.5, 1.0, false, 0, rotY, 0);
+    this.upperBatch.add(geo, this.contactShadowMat, x, y + 0.014, z, -Math.PI / 2, 0, 0, false, false);
   }
 
   private addFlameBillboard(x: number, y: number, z: number, scale = 0.26, isSub = false): void {
@@ -578,414 +411,794 @@ export class BathhouseWorld {
     batch.add(new THREE.PlaneGeometry(scale, scale * 1.45), this.flameMat, x, y, z, 0, Math.PI / 2, 0, false, false);
   }
 
-  private addFriezeBand(x: number, y: number, z: number, length: number, rotY: number): void {
-    this.addUpperBox(
-      length,
-      0.62,
-      0.14,
-      x,
-      y,
-      z,
-      this.assets.materials.marbleFrieze,
+  /**
+   * Mounts all 6 modular Blender 4.0 Aquae Sulis architectural .glb wings:
+   *  1. The Great Bath Basilica Hall (28m x 17.6m, 13.75m hollow-voussoir barrel vault, 7 clerestory bays, 6 exedrae)
+   *  2. The Sacred Spring Enclosure (King's Spring octagonal reservoir, iron-oxide sinter masonry, viewing arches)
+   *  3. Temple of Sulis Minerva & Precinct Courtyard (Bath Gorgon Pediment, gilded cult statue, Altar, Tholos)
+   *  4. West Baths (Circular Bath Frigidarium, West Caldarium with box-flues & South Apse, Domed Laconicum)
+   *  5. East Baths (Lucas Bath, Bath Hippocamp Mosaic, North & East Apse alcoves)
+   *  6. Subterranean West Hypocaust, Praefurnium & Vaulted Roman Great Drain Tunnels
+   */
+  private buildAquaeSulisArchitecture(): void {
+    const upperWings = [
+      'bath_great_hall',
+      'bath_sacred_spring',
+      'bath_temple_precinct',
+      'bath_west_baths',
+      'bath_east_baths',
+    ] as const;
+
+    for (const wingName of upperWings) {
+      const wing = this.assets.cloneModel(wingName);
+      this.wingGroups.set(wingName, wing);
+      this.upperGroup.add(wing);
+    }
+
+    const subWing = this.assets.cloneModel('bath_subterranean_hypocaust');
+    this.wingGroups.set('bath_subterranean_hypocaust', subWing);
+    this.subGroup.add(subWing);
+  }
+
+  /**
+   * Mounts the sculpted Blender Somerset / Cotswold valley (`bath_somerset_landscape.glb`),
+   * constructs the live custom-shader flowing River Avon ribbon water surface, and scatters
+   * ~418 raycast-grounded instanced 3D English Oaks, Roman Cypresses, Weeping Willows,
+   * Hedgerow Bushes & Riverbank Reeds in only 9 WebGL InstancedMesh draw calls!
+   */
+  private buildSomersetLandscapeAndForest(): void {
+    // 1. Mount Sculpted Somerset Valley, 3-Arch Roman Bridge, Fosse Way, Quay, Wharf & Town Buildings
+    const landscape = this.assets.cloneModel('bath_somerset_landscape');
+    this.landscapeGroup.add(landscape);
+    this.upperGroup.updateMatrixWorld(true);
+    landscape.updateMatrixWorld(true);
+
+    const landscapeMeshes: THREE.Mesh[] = [];
+    landscape.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.geometry.computeBoundingBox();
+        obj.geometry.computeBoundingSphere();
+        landscapeMeshes.push(obj);
+      }
+    });
+
+    // 2. Build River Avon Centripetal Catmull-Rom Centerline & Flowing Water Ribbon Mesh
+    const riverCtrl: Array<[number, number]> = [
+      [65, -182],
+      [62, -145],
+      [58, -95],
+      [55, -60],
+      [53, -32],
+      [49, 0],
+      [36, 30],
+      [8, 47],
+      [-32, 54],
+      [-85, 62],
+      [-145, 74],
+      [-182, 82],
+    ];
+    const riverWaterY = -2.15;
+    const riverCurve = new THREE.CatmullRomCurve3(
+      riverCtrl.map(([x, z]) => new THREE.Vector3(x, riverWaterY, z)),
       false,
-      true,
-      2.2,
-      0.62,
-      true,
-      0,
-      rotY,
-      0
+      'centripetal',
+      0.5
     );
-  }
+    this.buildRiverAvonMesh(riverCurve, riverWaterY);
 
-  private addWallSegment(x: number, z: number, w: number, h: number, d: number, mat?: THREE.Material): void {
-    this.addUpperBox(w, h, d, x, UPPER_Y + h * 0.5, z, mat ?? this.assets.materials.travertine, true, true, 3.2, 2.8);
-  }
+    // 3. Pre-sample River Avon & East Fosse Way curves for fast analytical clearance & bank queries
+    interface RiverSample {
+      x: number;
+      z: number;
+      tx: number;
+      tz: number;
+      nxWest: number;
+      nzWest: number;
+    }
+    const rawRiverPts = riverCurve.getSpacedPoints(240);
+    const riverSamples: RiverSample[] = [];
+    for (let i = 0; i < rawRiverPts.length; i++) {
+      const pPrev = rawRiverPts[Math.max(0, i - 1)];
+      const pNext = rawRiverPts[Math.min(rawRiverPts.length - 1, i + 1)];
+      let tx = pNext.x - pPrev.x;
+      let tz = pNext.z - pPrev.z;
+      const len = Math.hypot(tx, tz) || 1;
+      tx /= len;
+      tz /= len;
+      // Normal pointing toward inner Aquae Sulis (West / North) bank: (-tz, tx)
+      riverSamples.push({
+        x: rawRiverPts[i].x,
+        z: rawRiverPts[i].z,
+        tx,
+        tz,
+        nxWest: -tz,
+        nzWest: tx,
+      });
+    }
 
-  private buildUpperRooms(): void {
-    const M = this.assets.materials;
-    const H = 5.4;
+    const queryRiver = (x: number, z: number): { dist: number; side: number } => {
+      let bestD2 = Infinity;
+      let bestSide = 0;
+      for (let i = 0; i < riverSamples.length; i++) {
+        const s = riverSamples[i];
+        const dx = x - s.x;
+        const dz = z - s.z;
+        const d2 = dx * dx + dz * dz;
+        if (d2 < bestD2) {
+          bestD2 = d2;
+          bestSide = dx * s.nxWest + dz * s.nzWest;
+        }
+      }
+      return { dist: Math.sqrt(bestD2), side: bestSide };
+    };
 
-    // ================= 1. GRAND ATRIUM & APODYTERIUM =================
-    this.addFloorDeckWithCutout(-9, 9, -5, 11, [POOLS[0]], UPPER_Y, M.opusSectile, false, 4.0);
-
-    // Gaius's Raised Marble Dais (Atrium NE)
-    this.addUpperBox(3.8, GAIUS_DAIS.topY, 3.6, 6.7, GAIUS_DAIS.topY * 0.5, -2.8, M.polishedMarble, true, true, 3.0);
-    this.addUpperBox(3.9, 0.18, 0.42, 6.7, 0.09, -0.82, M.travertineFine, false, true, 2.0);
-    this.addUpperBox(0.42, 0.18, 3.7, 4.62, 0.09, -2.8, M.travertineFine, false, true, 2.0);
-
-    // Atrium Perimeter Walls (all shadow-casting!)
-    this.addWallSegment(-5.0, 11.15, 8.2, H, 0.45);
-    this.addWallSegment(5.0, 11.15, 8.2, H, 0.45);
-    this.addUpperBox(2.2, H - 2.66, 0.45, 0, 2.66 + (H - 2.66) * 0.5, 11.15, M.travertine, true, true, 3.2, 2.8);
-
-    // North wall (Z = -5): Caldarium door at X=0, Staff Door A at X=-8.1
-    this.addWallSegment(-4.05, -5.0, 6.45, H, 0.45);
-    this.addUpperBox(1.8, H - 2.66, 0.45, 0, 2.66 + (H - 2.66) * 0.5, -5.0, M.travertine, true, true, 3.2, 2.8);
-    this.addUpperBox(1.8, H - 2.66, 0.45, -8.1, 2.66 + (H - 2.66) * 0.5, -5.0, M.travertine, true, true, 3.2, 2.8);
-    this.addWallSegment(4.95, -5.0, 8.2, H, 0.45);
-
-    // West & East walls with Open Grand Arches to Frigidarium / Tepidarium
-    this.addWallSegment(-9.0, -3.3, 0.45, H, 3.4);
-    this.addWallSegment(-9.0, 6.3, 0.45, H, 9.4);
-    this.addUpperBox(0.45, H - 3.9, 3.4, -9.0, 3.9 + (H - 3.9) * 0.5, 0, M.travertine, true, true, 3.2, 2.8);
-
-    this.addWallSegment(9.0, -3.3, 0.45, H, 3.4);
-    this.addWallSegment(9.0, 6.3, 0.45, H, 9.4);
-    this.addUpperBox(0.45, H - 3.9, 3.4, 9.0, 3.9 + (H - 3.9) * 0.5, 0, M.travertine, true, true, 3.2, 2.8);
-
-    // SHADOW-CASTING Atrium Coffered Ceiling with genuine open Compluvium Skylight!
-    // Blocks sunlight across colonnades so ONLY the open Compluvium pours dramatic Mediterranean sun onto the Impluvium!
-    const ceilY = 5.45;
-    this.addFloorDeckWithCutout(
-      -9.3,
-      9.3,
-      -5.3,
-      11.3,
-      [{ minX: -2.8, maxX: 2.8, minZ: 0.6, maxZ: 6.2 }],
-      ceilY + 0.25,
-      M.cofferedCeiling,
-      true,
-      4.0
+    const fosseEastCurve = new THREE.CatmullRomCurve3(
+      [
+        new THREE.Vector3(67.0, 0, -32.0),
+        new THREE.Vector3(80.0, 0, -32.4),
+        new THREE.Vector3(96.0, 0, -35.0),
+        new THREE.Vector3(114.0, 0, -39.5),
+        new THREE.Vector3(132.0, 0, -43.0),
+        new THREE.Vector3(148.0, 0, -44.8),
+      ],
+      false,
+      'centripetal',
+      0.5
     );
-    // Skylight parapet coaming (shadow-casting!)
-    this.addUpperBox(6.2, 0.85, 0.35, 0, ceilY + 0.62, 0.45, M.travertineFine, true, true, 2.5);
-    this.addUpperBox(6.2, 0.85, 0.35, 0, ceilY + 0.62, 6.35, M.travertineFine, true, true, 2.5);
-    this.addUpperBox(0.35, 0.85, 6.2, -2.95, ceilY + 0.62, 3.4, M.travertineFine, true, true, 2.5);
-    this.addUpperBox(0.35, 0.85, 6.2, 2.95, ceilY + 0.62, 3.4, M.travertineFine, true, true, 2.5);
+    const fosseEastPts = fosseEastCurve.getSpacedPoints(80);
+    const distToEastFosseWay = (x: number, z: number): number => {
+      if (x < 64.0 || x > 154.0 || z < -54.0 || z > -22.0) return 999;
+      let bestD2 = Infinity;
+      for (let i = 0; i < fosseEastPts.length; i++) {
+        const dx = x - fosseEastPts[i].x;
+        const dz = z - fosseEastPts[i].z;
+        const d2 = dx * dx + dz * dz;
+        if (d2 < bestD2) bestD2 = d2;
+      }
+      return Math.sqrt(bestD2);
+    };
 
-    // Pompeii Fresco Panels & Carved Marble Friezes in Atrium
-    this.addFrescoWallPanel(-4.5, 2.25, 10.88, 5.2, 3.2, Math.PI);
-    this.addFrescoWallPanel(4.5, 2.25, 10.88, 5.2, 3.2, Math.PI);
-    this.addFrescoWallPanel(4.6, 2.25, -4.74, 5.4, 3.2, 0);
-    this.addFrescoWallPanel(-4.0, 2.25, -4.74, 4.8, 3.2, 0);
-    this.addFrescoWallPanel(8.74, 2.25, 5.2, 5.6, 3.2, -Math.PI / 2);
+    // 4. Deterministic Seeded PRNG + One-Time Startup Downward Raycaster onto bath_somerset_landscape
+    let seed = 0xa0ae5011;
+    const rand = (): number => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const randRange = (lo: number, hi: number): number => lo + rand() * (hi - lo);
 
-    this.addFriezeBand(0, 4.65, 10.86, 17.6, 0);
-    this.addFriezeBand(0, 4.65, -4.74, 17.6, 0);
-    this.addFriezeBand(-8.74, 4.65, 3.0, 15.6, Math.PI / 2);
-    this.addFriezeBand(8.74, 4.65, 3.0, 15.6, Math.PI / 2);
+    const raycaster = new THREE.Raycaster();
+    const rayOrigin = new THREE.Vector3();
+    const rayDown = new THREE.Vector3(0, -1, 0);
+    const raycastLandscape = (x: number, z: number): { y: number; ny: number; matName: string } | null => {
+      if (x < -160 || x > 160 || z < -160 || z > 160) return null;
+      rayOrigin.set(x, 60.0, z);
+      raycaster.set(rayOrigin, rayDown);
+      const hits = raycaster.intersectObjects(landscapeMeshes, false);
+      if (hits.length === 0) return null;
+      const top = hits[0];
+      const m = top.object as THREE.Mesh;
+      const matName = String(
+        m.userData.sourceMaterial || (Array.isArray(m.material) ? '' : m.material?.name) || ''
+      );
+      const ny = top.face ? top.face.normal.y : 1.0;
+      return { y: top.point.y, ny, matName };
+    };
 
-    // ================= 2. FRIGIDARIUM (WEST WING) =================
-    this.addFloorDeckWithCutout(-21, -9, -5, 5, [POOLS[1]], UPPER_Y, M.opusSectile, false, 4.0);
-    const neptuneMesh = new THREE.Mesh(new THREE.PlaneGeometry(3.1, 3.1), M.mosaicNeptune);
-    neptuneMesh.rotation.x = -Math.PI / 2;
-    neptuneMesh.position.set(-10.75, 0.008, 0.0);
-    neptuneMesh.receiveShadow = true;
-    this.upperGroup.add(neptuneMesh);
+    // Strict architectural exclusion checks (bathhouse wings, town buildings, roads, bridge & wharf)
+    const inRect = (x: number, z: number, x0: number, x1: number, z0: number, z1: number, pad = 0): boolean =>
+      x >= x0 - pad && x <= x1 + pad && z >= z0 - pad && z <= z1 + pad;
 
-    this.addWallSegment(-21.15, 0, 0.45, H, 10.4);
-    this.addWallSegment(-15.0, -5.15, 12.4, H, 0.45);
-    this.addWallSegment(-15.0, 5.15, 12.4, H, 0.45);
-    this.addFriezeBand(-15.0, 4.65, -4.88, 11.8, 0);
-    this.addFriezeBand(-15.0, 4.65, 4.88, 11.8, 0);
-    this.addFriezeBand(-20.88, 4.65, 0, 9.8, Math.PI / 2);
-    // Clerestory skylight offset slightly East (+2.2m) so angled morning/midday sun strikes dead-center on Cold Plunge Pool!
-    this.addBarrelVault(-15.0, 0, 10.2, 12.2, 4.9, 'x', M.cofferedCeiling, M.travertineFine, 2.1, 3.4, Math.PI * 0.28, Math.PI * 0.62);
+    const isBlockedByMainComplex = (x: number, z: number, pad: number): boolean =>
+      inRect(x, z, -15.5, 15.5, -12.0, 12.0, pad) || // Great Bath Basilica Hall + Exedrae
+      inRect(x, z, -19.0, -4.5, -24.8, -11.5, pad) || // Sacred Spring Enclosure
+      inRect(x, z, -25.5, 9.2, -41.0, -23.2, pad) || // Temple Precinct & Temple of Sulis Minerva
+      inRect(x, z, -42.5, -13.5, -7.2, 10.2, pad) || // Circular Bath, Caldarium, Apse & Laconicum
+      inRect(x, z, 13.5, 31.2, -9.8, 7.6, pad); // East Baths & Lucas Bath
 
-    // ================= 3. TEPIDARIUM (EAST WING) =================
-    this.addFloorDeckWithCutout(9, 21, -5, 5, [POOLS[2]], UPPER_Y, M.mosaicGeometric, false, 4.0);
-    this.addWallSegment(21.15, 0, 0.45, H, 10.4);
-    this.addWallSegment(15.0, 5.15, 12.4, H, 0.45);
-    this.addWallSegment(11.85, -5.15, 5.7, H, 0.45);
-    this.addWallSegment(18.75, -5.15, 4.9, H, 0.45);
-    this.addUpperBox(1.8, H - 2.66, 0.45, 15.5, 2.66 + (H - 2.66) * 0.5, -5.15, M.travertine, true, true, 3.2, 2.8);
+    const isBlockedByTownOrRoad = (x: number, z: number, pad: number, allowGarden = false): boolean => {
+      if (isBlockedByMainComplex(x, z, pad)) return true;
+      // NE Basilica Courtyard
+      if (inRect(x, z, 11.2, 34.8, -56.8, -40.2, pad)) return true;
+      // Basilica South Flagstone Apron to Fosse Way
+      if (inRect(x, z, 20.0, 26.0, -41.5, -36.5, pad * 0.5)) return true;
+      // SE Mansio Villa & Thermal Garden
+      if (!allowGarden && inRect(x, z, 13.5, 34.8, -23.6, -11.4, pad)) return true;
+      if (allowGarden && inRect(x, z, 14.0, 25.0, -23.0, -15.6, 0.8)) return true; // Villa block itself
+      if (allowGarden && inRect(x, z, 30.8, 34.4, -23.0, -12.0, 0.4)) return true; // East pergolas & steps
+      // West Palaestra Colonnade
+      if (inRect(x, z, -55.0, -42.6, -36.6, -11.4, pad)) return true;
+      // Riverside Wharf Shed, Timber Pier & Moored Barge
+      if (inRect(x, z, 33.8, 48.0, -9.2, 4.2, pad)) return true;
+      // 3-Arch Roman Bridge & Splayed Wing Walls
+      if (inRect(x, z, 34.8, 71.2, -38.8, -25.2, pad * 0.6)) return true;
+      // West Straight Fosse Way Road + Flagstone Sidewalks (Z = -32 ± 4.92)
+      if (x >= 7.5 && x <= 39.5 && Math.abs(z + 32.0) < 4.95 + pad * 0.45) return true;
+      // East Winding Fosse Way Country Road
+      if (distToEastFosseWay(x, z) < 4.4 + pad * 0.45) return true;
+      return false;
+    };
 
-    this.addFrescoWallPanel(20.88, 2.25, 0, 6.2, 3.3, -Math.PI / 2);
-    this.addFrescoWallPanel(15.2, 2.25, 4.88, 6.2, 3.3, Math.PI);
-    this.addFrescoWallPanel(11.8, 2.25, -4.88, 4.6, 3.3, 0);
-    this.addFriezeBand(15.0, 4.65, 4.88, 11.8, 0);
-    this.addFriezeBand(15.0, 4.65, -4.88, 11.8, 0);
-    this.addBarrelVault(15.0, 0, 10.2, 12.2, 4.9, 'x', M.cofferedCeiling, M.travertineFine, 2.1, 3.4, Math.PI * 0.28, Math.PI * 0.62);
+    interface PlantTransform {
+      x: number;
+      y: number;
+      z: number;
+      rotY: number;
+      sx: number;
+      sy: number;
+      sz: number;
+      tiltX: number;
+      tiltZ: number;
+    }
 
-    // ================= 4. CALDARIUM (NORTH STEAM WING) =================
-    this.addFloorDeckWithCutout(-7.2, 7.2, -17.5, -5.0, [POOLS[3], POOLS[4]], UPPER_Y, M.opusSectile, false, 4.0);
-    this.addWallSegment(0, -17.65, 14.8, H, 0.45);
-    this.addWallSegment(-7.35, -11.25, 0.45, H, 12.8);
-    this.addWallSegment(7.35, -9.75, 0.45, H, 9.5);
-    this.addWallSegment(7.35, -16.85, 0.45, H, 1.5);
-    this.addUpperBox(0.45, H - 2.66, 1.8, 7.35, 2.66 + (H - 2.66) * 0.5, -15.3, M.travertine, true, true, 3.2, 2.8);
+    const oakList: PlantTransform[] = [];
+    const cypressList: PlantTransform[] = [];
+    const willowList: PlantTransform[] = [];
+    const bushList: PlantTransform[] = [];
+    const reedList: PlantTransform[] = [];
 
-    this.addFrescoWallPanel(-7.08, 2.25, -10.8, 5.4, 3.2, Math.PI / 2);
-    this.addFrescoWallPanel(7.08, 2.25, -10.8, 5.4, 3.2, -Math.PI / 2);
-    this.addFrescoWallPanel(-4.0, 2.25, -17.38, 4.4, 3.2, 0);
-    this.addFrescoWallPanel(4.0, 2.25, -17.38, 4.4, 3.2, 0);
-    this.addFriezeBand(0, 4.65, -17.38, 14.2, 0);
-    this.addBarrelVault(0, -11.25, 14.6, 12.6, 4.8, 'z', M.cofferedCeiling, M.travertineFine, 1.8, 3.6, Math.PI * 0.24, Math.PI * 0.56);
+    const farEnough = (list: PlantTransform[], x: number, z: number, minDist: number): boolean => {
+      const d2Min = minDist * minDist;
+      for (let i = 0; i < list.length; i++) {
+        const dx = x - list[i].x;
+        const dz = z - list[i].z;
+        if (dx * dx + dz * dz < d2Min) return false;
+      }
+      return true;
+    };
 
-    // Sealed Future Wing Arches
-    this.buildSealedWingArch(8.78, 0, 7.8, -Math.PI / 2, 'PALAESTRA');
-    this.buildSealedWingArch(-7.12, 0, -15.2, Math.PI / 2, 'LACONICUM');
+    const tryPlaceOak = (x: number, z: number, minScale = 0.78, maxScale = 1.32, minSpace = 7.6): boolean => {
+      if (isBlockedByTownOrRoad(x, z, 4.0)) return false;
+      const rv = queryRiver(x, z);
+      if (rv.dist < 16.5) return false;
+      if (!farEnough(oakList, x, z, minSpace)) return false;
+      const hit = raycastLandscape(x, z);
+      if (!hit || hit.matName !== 'SomersetGrass' || hit.y < -0.55 || hit.ny < 0.72) return false;
+      const s = randRange(minScale, maxScale);
+      oakList.push({
+        x,
+        y: hit.y - 0.08,
+        z,
+        rotY: rand() * Math.PI * 2,
+        sx: s * randRange(0.92, 1.08),
+        sy: s * randRange(0.92, 1.08),
+        sz: s * randRange(0.92, 1.08),
+        tiltX: randRange(-0.045, 0.045),
+        tiltZ: randRange(-0.045, 0.045),
+      });
+      return true;
+    };
 
-    // Carved Marble Baseboards across all 4 sunlit chambers (batched into 1 draw call!)
-    this.addBaseboard(-5.0, 10.9, 7.6, Math.PI);
-    this.addBaseboard(5.0, 10.9, 7.6, Math.PI);
-    this.addBaseboard(-4.0, -4.75, 6.2, 0);
-    this.addBaseboard(4.6, -4.75, 7.6, 0);
-    this.addBaseboard(-8.75, 6.2, 9.0, Math.PI / 2);
-    this.addBaseboard(8.75, 6.2, 9.0, -Math.PI / 2);
-    this.addBaseboard(-15.0, -4.9, 11.6, 0);
-    this.addBaseboard(-15.0, 4.9, 11.6, Math.PI);
-    this.addBaseboard(-20.9, 0.0, 9.6, Math.PI / 2);
-    this.addBaseboard(15.0, 4.9, 11.6, Math.PI);
-    this.addBaseboard(11.8, -4.9, 5.2, 0);
-    this.addBaseboard(18.6, -4.9, 4.4, 0);
-    this.addBaseboard(20.9, 0.0, 9.6, -Math.PI / 2);
-    this.addBaseboard(0.0, -17.4, 14.2, 0);
-    this.addBaseboard(-7.1, -11.25, 12.2, Math.PI / 2);
-    this.addBaseboard(7.1, -9.8, 9.2, -Math.PI / 2);
+    const tryPlaceCypress = (
+      x: number,
+      z: number,
+      minScale = 0.78,
+      maxScale = 1.24,
+      minSpace = 3.2,
+      allowGarden = false,
+      roadSafe = false
+    ): boolean => {
+      if (!roadSafe && isBlockedByTownOrRoad(x, z, 1.4, allowGarden)) return false;
+      const rv = queryRiver(x, z);
+      if (rv.dist < 14.5) return false;
+      if (!farEnough(cypressList, x, z, minSpace)) return false;
+      if (!farEnough(oakList, x, z, 4.2)) return false;
+      const hit = raycastLandscape(x, z);
+      if (!hit || hit.matName !== 'SomersetGrass' || hit.y < -0.55 || hit.ny < 0.75) return false;
+      const s = randRange(minScale, maxScale);
+      cypressList.push({
+        x,
+        y: hit.y - 0.06,
+        z,
+        rotY: rand() * Math.PI * 2,
+        sx: s * randRange(0.92, 1.08),
+        sy: s * randRange(0.94, 1.08),
+        sz: s * randRange(0.92, 1.08),
+        tiltX: randRange(-0.02, 0.02),
+        tiltZ: randRange(-0.02, 0.02),
+      });
+      return true;
+    };
 
-    // Exterior Terracotta Roof Eaves (shadow-casting!) & Mediterranean Cypress silhouettes above Compluvium
-    const roofTileMat = new THREE.MeshStandardMaterial({ color: 0x9b4528, roughness: 0.78, metalness: 0.04 });
-    const eaveY = 6.35;
-    this.addUpperBox(6.8, 0.16, 1.0, 0, eaveY, 0.25, roofTileMat, true, false, 2, 2, false, 0.36, 0, 0);
-    this.addUpperBox(6.8, 0.16, 1.0, 0, eaveY, 6.55, roofTileMat, true, false, 2, 2, false, -0.36, 0, 0);
-    this.addUpperBox(1.0, 0.16, 6.8, -3.15, eaveY, 3.4, roofTileMat, true, false, 2, 2, false, 0, 0, -0.36);
-    this.addUpperBox(1.0, 0.16, 6.8, 3.15, eaveY, 3.4, roofTileMat, true, false, 2, 2, false, 0, 0, 0.36);
-
-    const cypressMat = new THREE.MeshStandardMaterial({ color: 0x264427, roughness: 0.9 });
-    const cypressPos: Array<[number, number, number]> = [
-      [-6.5, 9.8, -2.5],
-      [6.8, 10.5, -1.8],
-      [-5.8, 9.2, 9.5],
-      [6.4, 10.0, 8.8],
+    // --- A. ROMAN CYPRESSES (~55 instances): Fosse Way Avenues, SE Thermal Garden, Basilica & Temple Frame ---
+    // 1. Formal West Fosse Way avenue (Z = -32 ± 5.45, clear of NE Basilica gateway apron X[20.2..25.8] on North side)
+    for (const cx of [11.6, 16.4, 19.6, 26.8, 31.4, 35.6]) {
+      tryPlaceCypress(cx, -32.0 - 5.45, 0.86, 1.14, 2.8, false, true);
+    }
+    for (const cx of [11.6, 16.4, 21.2, 26.0, 30.8, 35.6]) {
+      tryPlaceCypress(cx, -32.0 + 5.45, 0.86, 1.14, 2.8, false, true);
+    }
+    // 2. Formal East Countryside Fosse Way avenue leading up into the Cotswolds (X = 73..122)
+    for (let i = 0; i < 7; i++) {
+      const t = 0.08 + i * 0.115;
+      const pt = fosseEastCurve.getPointAt(Math.min(0.96, t));
+      const tan = fosseEastCurve.getTangentAt(Math.min(0.96, t));
+      const nx = -tan.z;
+      const nz = tan.x;
+      tryPlaceCypress(pt.x + nx * 5.4, pt.z + nz * 5.4, 0.82, 1.18, 3.2, false, true);
+      tryPlaceCypress(pt.x - nx * 5.4, pt.z - nz * 5.4, 0.82, 1.18, 3.2, false, true);
+    }
+    // 3. Inside the SE Thermal Garden parterre beds (X[15..31], Z[-22..-13])
+    const gardenCypresses: Array<[number, number]> = [
+      [26.2, -20.5],
+      [29.8, -20.5],
+      [26.2, -14.5],
+      [29.8, -14.5],
+      [16.8, -14.0],
+      [22.2, -14.0],
     ];
-    for (const [cx, cy, cz] of cypressPos) {
-      this.upperBatch.add(new THREE.ConeGeometry(1.1, 6.5, 9), cypressMat, cx, cy, cz, 0, 0, 0, false, false);
+    for (const [gx, gz] of gardenCypresses) {
+      tryPlaceCypress(gx, gz, 0.74, 0.90, 2.5, true, true);
     }
-  }
-
-  private buildSealedWingArch(x: number, y: number, z: number, rotY: number, title: string): void {
-    const g = new THREE.Group();
-    g.position.set(x, y, z);
-    g.rotation.y = rotY;
-
-    const frame = this.assets.cloneModel('roman_door_frame');
-    frame.scale.set(0.95, 0.95, 0.6);
-    g.add(frame);
-
-    const slab = new THREE.Mesh(new THREE.BoxGeometry(1.55, 2.55, 0.24), this.assets.materials.travertineFine);
-    slab.position.set(0, 1.28, -0.05);
-    slab.receiveShadow = true;
-    g.add(slab);
-
-    const c = document.createElement('canvas');
-    c.width = 512;
-    c.height = 128;
-    const ctx = c.getContext('2d')!;
-    ctx.fillStyle = '#3a2b1c';
-    ctx.fillRect(0, 0, 512, 128);
-    ctx.strokeStyle = '#c89b4b';
-    ctx.lineWidth = 8;
-    ctx.strokeRect(8, 8, 496, 112);
-    ctx.fillStyle = '#f0cc7c';
-    ctx.font = 'bold 42px Georgia, serif';
-    ctx.textAlign = 'center';
-    ctx.fillText(title, 256, 62);
-    ctx.font = '24px Georgia, serif';
-    ctx.fillStyle = '#cdb58a';
-    ctx.fillText('IMPERIAL EXPANSION WING', 256, 100);
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    const plaque = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.25, 0.32),
-      new THREE.MeshStandardMaterial({ map: tex, roughness: 0.45, metalness: 0.4 })
-    );
-    plaque.position.set(0, 1.72, 0.09);
-    g.add(plaque);
-
-    this.upperGroup.add(g);
-  }
-
-  private buildSubterraneanPraefurnium(): void {
-    const M = this.assets.materials;
-    const H = 2.55;
-
-    // Floor, ceiling & walls batched cleanly into subGroup!
-    this.addSubBox(13.2, 0.24, 8.6, 0, SUB_Y - 0.12, -12.65, M.sootBrick, false, true, 3.0);
-    this.addSubBox(13.2, 0.24, 8.6, 0, SUB_Y + H + 0.12, -12.65, M.sootBrick, false, true, 3.0);
-
-    this.addSubBox(13.2, H, 0.45, 0, SUB_Y + H * 0.5, -16.9, M.sootBrick, false, true, 2.8);
-    this.addSubBox(13.2, H, 0.45, 0, SUB_Y + H * 0.5, -8.4, M.sootBrick, false, true, 2.8);
-
-    this.addSubBox(0.45, H, 4.4, -6.5, SUB_Y + H * 0.5, -14.7, M.sootBrick, false, true, 2.8);
-    this.addSubBox(0.45, H, 2.3, -6.5, SUB_Y + H * 0.5, -9.55, M.sootBrick, false, true, 2.8);
-    this.addSubBox(0.45, H, 6.2, 6.5, SUB_Y + H * 0.5, -13.8, M.sootBrick, false, true, 2.8);
-
-    // Low vaulted brick ceiling ribs (shadow-casting for dramatic subterranean ceiling streaks!)
-    for (let z = -15.8; z <= -9.5; z += 2.1) {
-      this.addSubBox(12.8, 0.28, 0.34, 0, SUB_Y + H - 0.12, z, M.sootBrick, true, true, 2.5);
-    }
-
-    // Authentic Roman Hypocaust Pilae Stacks (cast dramatic long shadows from furnaceLight!)
-    const pilaeCoords: Array<[number, number]> = [
-      [-5.3, -15.8],
-      [-3.9, -15.8],
-      [3.9, -15.8],
-      [5.3, -15.8],
-      [-5.3, -9.4],
-      [5.3, -13.5],
-      [-2.8, -11.4],
-      [2.8, -11.4],
+    // 4. Framing NE Basilica Courtyard outer walls & Temple Precinct North / West outer walls + West Palaestra
+    const landmarkCypresses: Array<[number, number]> = [
+      // Temple Precinct North & West outer walls
+      [-23.5, -42.8], [-17.5, -43.2], [-11.5, -43.0], [-5.2, -43.2], [1.0, -43.0], [6.8, -43.0],
+      [-28.5, -38.5], [-28.5, -32.0], [-28.5, -25.5], [-34.5, -35.5], [-34.5, -27.5],
+      [-37.5, -20.0], [-32.0, -16.5],
+      // NE Basilica Courtyard flanking groves
+      [9.4, -46.5], [9.4, -53.0], [16.5, -58.5], [23.0, -58.8], [29.5, -58.5],
+      [37.2, -53.5], [37.2, -47.0], [37.2, -42.2],
+      // South-West & South-East formal bathhouse framing
+      [-20.5, 13.8], [-10.0, 14.5], [10.5, 14.5], [22.0, 12.8], [31.5, -9.8],
     ];
-    for (const [px, pz] of pilaeCoords) {
-      const pilae = this.assets.cloneModel('hypocaust_pilae');
-      pilae.position.set(px, SUB_Y, pz);
-      this.subGroup.add(pilae);
-      this.colliders.push({ x: px, z: pz, r: 0.48, yMin: SUB_Y - 0.5, yMax: SUB_Y + 2.5 });
+    for (const [lx, lz] of landmarkCypresses) {
+      if (cypressList.length >= 56) break;
+      tryPlaceCypress(lx, lz, 0.80, 1.24, 3.6, false, false);
     }
 
-    // Hero Hypocaust Furnace (.glb)
+    // --- B. ENGLISH OAKS (~110 instances): Hero Somerset Framing Oaks + Rolling Cotswold Woodland Groves ---
+    const heroOaks: Array<[number, number]> = [
+      // North & North-West Lansdown hills rising behind Temple of Sulis Minerva
+      [-36, -54], [-18, -58], [0, -64], [-48, -48], [-64, -34], [-66, -14],
+      [-58, -64], [-28, -74], [12, -74], [34, -74],
+      // East Bathwick hills rising beyond the River Avon & 3-arch Roman Bridge
+      [82, -56], [88, -16], [80, 6], [74, 30], [92, -6], [106, -20], [104, -56],
+      // South Beechen Cliff banks across the sweeping River Avon
+      [42, 62], [10, 74], [-28, 78], [-68, 86], [-108, 92],
+      // Near-ground picturesque pastures framing Aquae Sulis (clear of buildings & roads!)
+      [-34, 18], [-14, 22], [14, 22], [-48, 8], [-58, 22], [-24, -18],
+    ];
+    for (const [ox, oz] of heroOaks) {
+      tryPlaceOak(ox, oz, 0.88, 1.32, 7.8);
+    }
+
+    // Organic woodland grove clusters across rolling Somerset hills (R = 52..155m)
+    const groveCenters: Array<[number, number, number]> = [
+      [-92, -96, 28], [-22, -108, 30], [28, -112, 26], [108, -96, 28],
+      [118, -12, 28], [102, 54, 30], [32, 102, 32], [-46, 112, 30],
+      [-118, 24, 28], [-112, -46, 28], [-76, 18, 22], [86, -74, 22],
+    ];
+    for (const [gx, gz, rad] of groveCenters) {
+      let placedInGrove = 0;
+      for (let attempt = 0; attempt < 26 && placedInGrove < 6 && oakList.length < 110; attempt++) {
+        const ang = rand() * Math.PI * 2;
+        const dist = Math.sqrt(rand()) * rad;
+        if (tryPlaceOak(gx + Math.cos(ang) * dist, gz + Math.sin(ang) * dist, 0.75, 1.35, 8.2)) {
+          placedInGrove++;
+        }
+      }
+    }
+    // Fill remaining scattered hillside oaks up to 110
+    for (let attempt = 0; attempt < 420 && oakList.length < 110; attempt++) {
+      const ang = rand() * Math.PI * 2;
+      const dist = 48 + Math.sqrt(rand()) * 108;
+      const ox = -6 + Math.cos(ang) * dist;
+      const oz = -15 + Math.sin(ang) * dist;
+      tryPlaceOak(ox, oz, 0.75, 1.35, 8.5);
+    }
+
+    // --- C. WEEPING WILLOWS (~28 instances): Gracefully Lining Both Banks of the Winding River Avon ---
+    for (let i = 0; i < 92 && willowList.length < 28; i++) {
+      const frac = 0.06 + (i / 91) * 0.88;
+      const sIdx = Math.min(riverSamples.length - 1, Math.floor(frac * (riverSamples.length - 1)));
+      const s = riverSamples[sIdx];
+      const bankSign = i % 2 === 0 ? 1.0 : -1.0; // +1 = West/Inner bank, -1 = East/Outer bank
+      const lateral = randRange(12.2, 14.8);
+      const wx = s.x + s.nxWest * bankSign * lateral + randRange(-1.0, 1.0);
+      const wz = s.z + s.nzWest * bankSign * lateral + randRange(-1.0, 1.0);
+
+      // Strictly clear of the 3-arch Roman Bridge (Z in [-39.5..-24.5]) & West Stone Quay/Wharf (side > 0, Z in [-20.5..+14])
+      if (wz >= -39.5 && wz <= -24.5 && wx >= 34.0 && wx <= 72.0) continue;
+      if (bankSign > 0 && wz >= -20.5 && wz <= 14.0 && wx >= 30.0 && wx <= 56.0) continue;
+      if (isBlockedByTownOrRoad(wx, wz, 2.5)) continue;
+      if (!farEnough(willowList, wx, wz, 8.8)) continue;
+
+      const hit = raycastLandscape(wx, wz);
+      if (!hit) continue;
+      if (hit.matName !== 'SomersetRiverbank' && hit.matName !== 'SomersetGrass') continue;
+      if (hit.y < -1.75 || hit.y > -0.22) continue;
+
+      const sc = randRange(0.85, 1.25);
+      willowList.push({
+        x: wx,
+        y: hit.y - 0.10,
+        z: wz,
+        rotY: rand() * Math.PI * 2,
+        sx: sc * randRange(0.92, 1.08),
+        sy: sc * randRange(0.92, 1.08),
+        sz: sc * randRange(0.92, 1.08),
+        tiltX: randRange(-0.04, 0.04),
+        tiltZ: randRange(-0.04, 0.04),
+      });
+    }
+
+    // --- D. HEDGEROW BUSHES (~95 instances): Woodland Edge Undergrowth, Roman Gardens & Hedgerow Lines ---
+    const tryPlaceBush = (
+      x: number,
+      z: number,
+      minScale = 0.75,
+      maxScale = 1.45,
+      minSpace = 2.0,
+      allowGarden = false,
+      roadSafe = false
+    ): boolean => {
+      if (!roadSafe && isBlockedByTownOrRoad(x, z, 1.1, allowGarden)) return false;
+      const rv = queryRiver(x, z);
+      if (rv.dist < 13.8) return false;
+      if (!farEnough(bushList, x, z, minSpace)) return false;
+      const hit = raycastLandscape(x, z);
+      if (!hit || hit.matName !== 'SomersetGrass' || hit.y < -0.55 || hit.ny < 0.70) return false;
+      const s = randRange(minScale, maxScale);
+      bushList.push({
+        x,
+        y: hit.y - 0.05,
+        z,
+        rotY: rand() * Math.PI * 2,
+        sx: s * randRange(0.90, 1.15),
+        sy: s * randRange(0.85, 1.10),
+        sz: s * randRange(0.90, 1.15),
+        tiltX: randRange(-0.04, 0.04),
+        tiltZ: randRange(-0.04, 0.04),
+      });
+      return true;
+    };
+
+    // 1. Formal SE Thermal Garden parterre hedges & Bathhouse garden borders (~25 bushes)
+    const gardenBushes: Array<[number, number]> = [
+      [27.4, -21.2], [28.8, -21.2], [27.4, -19.8], [28.8, -19.8],
+      [27.4, -15.2], [28.8, -15.2], [27.4, -13.8], [28.8, -13.8],
+      [18.6, -14.0], [20.4, -14.0],
+      // Flanking West Fosse Way verge & Temple/Basilica/Palaestra gardens
+      [14.0, -37.8], [29.0, -37.8], [14.0, -26.2], [24.0, -26.2], [33.5, -26.2],
+      [-21.0, -42.5], [-8.5, -42.5], [4.0, -42.5], [-28.0, -35.0], [-28.0, -28.8],
+      [-35.0, -14.0], [-23.0, -14.5], [16.0, 11.2], [-15.0, 13.0], [-36.0, 13.0],
+    ];
+    for (const [bx, bz] of gardenBushes) {
+      const inSeGarden = bx >= 15.0 && bx <= 31.2 && bz >= -22.2 && bz <= -12.8;
+      tryPlaceBush(bx, bz, inSeGarden ? 0.62 : 0.78, inSeGarden ? 0.84 : 1.15, 1.5, inSeGarden, true);
+    }
+    // 2. Roadside hedgerow lines along East Fosse Way (~20 bushes)
+    for (let i = 0; i < 12 && bushList.length < 48; i++) {
+      const t = 0.12 + i * 0.075;
+      const pt = fosseEastCurve.getPointAt(Math.min(0.96, t));
+      const tan = fosseEastCurve.getTangentAt(Math.min(0.96, t));
+      const nx = -tan.z;
+      const nz = tan.x;
+      const off = randRange(5.8, 7.6);
+      tryPlaceBush(pt.x + nx * off, pt.z + nz * off, 0.82, 1.35, 2.6, false, true);
+      tryPlaceBush(pt.x - nx * off, pt.z - nz * off, 0.82, 1.35, 2.6, false, true);
+    }
+    // 3. Woodland edge undergrowth clustered naturally around English Oaks (~47 bushes -> total ~95)
+    for (let attempt = 0; attempt < 260 && bushList.length < 95 && oakList.length > 0; attempt++) {
+      const oak = oakList[Math.floor(rand() * oakList.length)];
+      const ang = rand() * Math.PI * 2;
+      const dist = randRange(3.2, 8.8);
+      tryPlaceBush(oak.x + Math.cos(ang) * dist, oak.z + Math.sin(ang) * dist, 0.75, 1.45, 2.4);
+    }
+
+    // --- E. RIVER AVON REEDS & CATTAILS (~130 instances): Lush Marshy Bank Clumps ---
+    for (let attempt = 0; attempt < 560 && reedList.length < 130; attempt++) {
+      // Cluster reeds organically along shallow marshy reaches on both riverbanks
+      const frac = 0.05 + rand() * 0.90;
+      const sIdx = Math.min(riverSamples.length - 1, Math.floor(frac * (riverSamples.length - 1)));
+      const s = riverSamples[sIdx];
+      const bankSign = rand() < 0.5 ? 1.0 : -1.0;
+      const lateral = randRange(10.6, 12.2);
+      const rx = s.x + s.nxWest * bankSign * lateral + randRange(-0.7, 0.7);
+      const rz = s.z + s.nzWest * bankSign * lateral + randRange(-0.7, 0.7);
+
+      // Strictly clear of the West stone quay & timber wharf/barge AND bridge piers/abutments!
+      if (bankSign > 0 && rz >= -19.8 && rz <= 13.8 && rx >= 32.0 && rx <= 56.0) continue;
+      if (rz >= -37.5 && rz <= -26.5 && rx >= 36.0 && rx <= 70.0) continue;
+      if (!farEnough(reedList, rx, rz, 1.15)) continue;
+
+      const hit = raycastLandscape(rx, rz);
+      if (!hit || hit.matName !== 'SomersetRiverbank') continue;
+      if (hit.y < -2.26 || hit.y > -1.70) continue;
+
+      const sc = randRange(0.80, 1.35);
+      reedList.push({
+        x: rx,
+        y: hit.y - 0.03,
+        z: rz,
+        rotY: rand() * Math.PI * 2,
+        sx: sc * randRange(0.88, 1.14),
+        sy: sc * randRange(0.86, 1.18),
+        sz: sc * randRange(0.88, 1.14),
+        tiltX: randRange(-0.06, 0.06),
+        tiltZ: randRange(-0.06, 0.06),
+      });
+    }
+
+    // 5. Build GPU-Instanced Meshes for all 5 species (~9 draw calls total for ~418 plants!)
+    this.mountInstancedSpecies('tree_oak', oakList);
+    this.mountInstancedSpecies('tree_cypress', cypressList);
+    this.mountInstancedSpecies('tree_willow', willowList);
+    this.mountInstancedSpecies('bush_hedgerow', bushList);
+    this.mountInstancedSpecies('river_reeds', reedList);
+  }
+
+  /**
+   * Generates a smooth subdivided flowing water ribbon BufferGeometry matching the carved River Avon
+   * riverbed inside `bath_somerset_landscape.glb` (Y = -2.15, half-width = 11.8m, ~180 x 10 segments).
+   */
+  private buildRiverAvonMesh(curve: THREE.CatmullRomCurve3, waterY: number): void {
+    const rawPts = curve.getSpacedPoints(360);
+    // Clip cleanly inside the [-164.6..+164.6] sculpted terrain bounds so zero water overhangs the world edge
+    const clipped: THREE.Vector3[] = [];
+    for (const p of rawPts) {
+      if (p.x >= -164.6 && p.x <= 164.6 && p.z >= -164.6 && p.z <= 164.6) {
+        clipped.push(p);
+      }
+    }
+    if (clipped.length < 4) return;
+
+    const lengthSegs = 180;
+    const crossSegs = 10;
+    const halfWidth = 11.8;
+
+    // Resample clipped centerline into exact lengthSegs + 1 stations with uniform arc-length UVs
+    const clippedCurve = new THREE.CatmullRomCurve3(clipped, false, 'centripetal', 0.5);
+    const stations = clippedCurve.getSpacedPoints(lengthSegs);
+
+    const stride = crossSegs + 1;
+    const vertCount = (lengthSegs + 1) * stride;
+    const positions = new Float32Array(vertCount * 3);
+    const normals = new Float32Array(vertCount * 3);
+    const uvs = new Float32Array(vertCount * 2);
+    const indices: number[] = [];
+
+    let arcLen = 0;
+    for (let i = 0; i <= lengthSegs; i++) {
+      const c = stations[i];
+      if (i > 0) {
+        arcLen += Math.hypot(c.x - stations[i - 1].x, c.z - stations[i - 1].z);
+      }
+      const pPrev = stations[Math.max(0, i - 1)];
+      const pNext = stations[Math.min(lengthSegs, i + 1)];
+      let tx = pNext.x - pPrev.x;
+      let tz = pNext.z - pPrev.z;
+      const tLen = Math.hypot(tx, tz) || 1;
+      tx /= tLen;
+      tz /= tLen;
+      // Right/West lateral axis perpendicular to downstream tangent (tx, 0, tz): (-tz, 0, tx)
+      const rx = -tz;
+      const rz = tx;
+      const vCoord = arcLen / 18.0;
+
+      for (let j = 0; j <= crossSegs; j++) {
+        const uCoord = j / crossSegs;
+        const offset = (uCoord - 0.5) * 2.0 * halfWidth;
+        const vIdx = i * stride + j;
+
+        positions[vIdx * 3] = c.x + rx * offset;
+        positions[vIdx * 3 + 1] = waterY;
+        positions[vIdx * 3 + 2] = c.z + rz * offset;
+
+        normals[vIdx * 3] = 0;
+        normals[vIdx * 3 + 1] = 1;
+        normals[vIdx * 3 + 2] = 0;
+
+        uvs[vIdx * 2] = uCoord;
+        uvs[vIdx * 2 + 1] = vCoord;
+      }
+    }
+
+    for (let i = 0; i < lengthSegs; i++) {
+      for (let j = 0; j < crossSegs; j++) {
+        const a = i * stride + j;
+        const b = (i + 1) * stride + j;
+        const c = (i + 1) * stride + (j + 1);
+        const d = i * stride + (j + 1);
+        // Upward (+Y) triangle winding matching (right x tangent) = +Y
+        indices.push(a, d, b);
+        indices.push(d, c, b);
+      }
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+    geo.computeBoundingBox();
+    geo.computeBoundingSphere();
+
+    this.riverAvonMat = createRiverAvonMaterial(this.assets.causticsTex);
+    const riverMesh = new THREE.Mesh(geo, this.riverAvonMat);
+    riverMesh.name = 'RiverAvonWater';
+    riverMesh.receiveShadow = false;
+    riverMesh.castShadow = false;
+    this.landscapeGroup.add(riverMesh);
+  }
+
+  /**
+   * Converts every sub-mesh (trunk bark + alpha-cutout leaf cards) of an organic vegetation .glb
+   * into a single GPU-instanced `THREE.InstancedMesh` added to `this.landscapeGroup`.
+   */
+  private mountInstancedSpecies(
+    modelName: ArchModelName,
+    transforms: Array<{
+      x: number;
+      y: number;
+      z: number;
+      rotY: number;
+      sx: number;
+      sy: number;
+      sz: number;
+      tiltX: number;
+      tiltZ: number;
+    }>
+  ): void {
+    if (transforms.length === 0) return;
+    const template = this.assets.cloneModel(modelName);
+    template.updateMatrixWorld(true);
+
+    const subMeshes: THREE.Mesh[] = [];
+    template.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) subMeshes.push(obj);
+    });
+    if (subMeshes.length === 0) return;
+
+    const dummyMat = new THREE.Matrix4();
+    const pos = new THREE.Vector3();
+    const quat = new THREE.Quaternion();
+    const euler = new THREE.Euler(0, 0, 0, 'YXZ');
+    const scale = new THREE.Vector3();
+
+    for (const sub of subMeshes) {
+      const geo = sub.geometry.clone();
+      if (!sub.matrixWorld.equals(new THREE.Matrix4())) {
+        geo.applyMatrix4(sub.matrixWorld);
+      }
+      const inst = new THREE.InstancedMesh(geo, sub.material, transforms.length);
+      inst.name = `${modelName}_${sub.name || 'part'}`;
+      inst.castShadow = sub.castShadow;
+      inst.receiveShadow = sub.receiveShadow;
+
+      for (let i = 0; i < transforms.length; i++) {
+        const t = transforms[i];
+        pos.set(t.x, t.y, t.z);
+        euler.set(t.tiltX, t.rotY, t.tiltZ);
+        quat.setFromEuler(euler);
+        scale.set(t.sx, t.sy, t.sz);
+        dummyMat.compose(pos, quat, scale);
+        inst.setMatrixAt(i, dummyMat);
+      }
+      inst.instanceMatrix.needsUpdate = true;
+      inst.computeBoundingSphere();
+      this.landscapeGroup.add(inst);
+    }
+  }
+
+  private buildSubterraneanProps(): void {
+    const H = 2.65;
+
+    // Colliders matching the exact brick pilae stacks & stone column drums inside bath_subterranean_hypocaust.glb
+    const brickPilaeCoords: Array<[number, number]> = [
+      [-28.4, -4.6], [-27.0, -4.6], [-25.6, -4.6],
+      [-28.4, -3.2], [-27.0, -3.2], [-25.6, -3.2],
+      [-33.6,  4.6], [-32.2,  4.6], [-30.8,  4.6], [-29.4,  4.6],
+      [-33.6,  3.2], [-32.2,  3.2], [-30.8,  3.2],
+    ];
+    const stoneDrumCoords: Array<[number, number]> = [
+      [-25.6, -1.6], [-25.6, 1.6], [-29.4, 3.2], [-30.2, -4.6],
+    ];
+    for (const [px, pz] of [...brickPilaeCoords, ...stoneDrumCoords]) {
+      this.colliders.push({ x: px, z: pz, r: 0.38, yMin: SUB_Y - 0.5, yMax: SUB_Y + H });
+    }
+
+    // Hero Interactive Hypocaust Furnace (.glb) recessed into the West arched Bath-stone flue facing East (+X)
     const furnace = this.assets.cloneModel('hypocaust_furnace');
-    furnace.position.set(0, SUB_Y, -15.3);
+    furnace.position.set(-33.6, SUB_Y, 0.0);
+    furnace.rotation.y = Math.PI / 2;
     this.subGroup.add(furnace);
     this.fireboxDoor = furnace.getObjectByName('FireboxDoor') ?? undefined;
     this.bellowsTop = furnace.getObjectByName('BellowsTop') ?? undefined;
-    this.colliders.push({ x: 0, z: -15.4, r: 1.35, yMin: SUB_Y - 0.5, yMax: SUB_Y + 2.6 });
+    this.colliders.push({ x: -33.8, z: 0.0, r: 1.35, yMin: SUB_Y - 0.5, yMax: SUB_Y + H });
 
-    // Woodpile rack stacked with firewood bundles
+    // Oak Firewood Bundle Stack (North-West of Hypocaust work floor)
     for (let i = 0; i < 6; i++) {
       const bundle = this.assets.cloneModel('firewood_bundle');
       const row = Math.floor(i / 3);
       const col = i % 3;
-      bundle.position.set(-4.9 + col * 0.42 - row * 0.12, SUB_Y + 0.16 + row * 0.25, -13.4);
+      bundle.position.set(-31.8 + col * 0.42 - row * 0.10, SUB_Y + 0.16 + row * 0.25, -3.4);
       bundle.rotation.y = (i % 2) * 0.18 - 0.08;
       this.subGroup.add(bundle);
     }
 
-    // Underground Contraband & Wax-Sealed Contract Table
+    // Underground Contraband & Wax-Sealed Contract Table (South-East of Hypocaust work floor)
     const table = this.assets.cloneModel('linen_stand');
-    table.position.set(4.5, SUB_Y, -11.4);
-    table.rotation.y = -Math.PI / 2;
+    table.position.set(-27.2, SUB_Y, 3.2);
+    table.rotation.y = Math.PI;
     for (let i = 0; i < 3; i++) {
       const t = table.getObjectByName(`TowelStack_${i}`);
       if (t) t.visible = false;
     }
     this.subGroup.add(table);
-    this.colliders.push({ x: 4.5, z: -11.4, r: 0.65, yMin: SUB_Y - 0.5, yMax: SUB_Y + 2.0 });
+    this.colliders.push({ x: -27.2, z: 3.2, r: 0.65, yMin: SUB_Y - 0.5, yMax: SUB_Y + 2.0 });
 
     const scroll = this.assets.cloneModel('contract_scroll');
-    scroll.position.set(4.45, SUB_Y + 0.98, -11.2);
+    scroll.position.set(-27.0, SUB_Y + 0.98, 3.18);
     scroll.rotation.y = 0.4;
     this.subGroup.add(scroll);
     this.contractScrollMesh = scroll;
 
     const hemlockStash = this.assets.cloneModel('tool_hemlock');
-    hemlockStash.position.set(4.52, SUB_Y + 0.99, -11.7);
+    hemlockStash.position.set(-27.48, SUB_Y + 0.99, 3.24);
     this.subGroup.add(hemlockStash);
 
-    this.placeOilLamp(4.2, SUB_Y + H, -11.4, 0.72, true);
-    this.placeOilLamp(-4.2, SUB_Y + H, -13.2, 0.72, true);
-    this.placeOilLamp(-2.5, SUB_Y + H, -10.8, 0.62, true);
-    this.placeOilLamp(2.5, SUB_Y + H, -10.8, 0.62, true);
-  }
+    // Hanging Roman Oil Lamps in the West Hypocaust & Praefurnium
+    this.placeOilLamp(-27.2, SUB_Y + H, 2.8, 0.72, true);
+    this.placeOilLamp(-31.4, SUB_Y + H, -3.1, 0.72, true);
+    this.placeOilLamp(-26.8, SUB_Y + H, 0.0, 0.66, true);
+    this.placeOilLamp(-29.8, SUB_Y + H, 0.0, 0.66, true);
 
-  private buildServiceTunnels(): void {
-    const M = this.assets.materials;
+    // Warm glowing sconces along Tunnel A, the Roman Great Drain Culvert (Tunnel B), and Tunnel C
     const sconceMat = new THREE.MeshBasicMaterial({ color: 0xffb35c });
-
-    const buildRampCorridor = (
-      x: number,
-      zStart: number,
-      zEnd: number,
-      yStart: number,
-      yEnd: number,
-      width = 1.9
-    ) => {
-      const dz = zEnd - zStart;
-      const dy = yEnd - yStart;
-      const horizLen = Math.abs(dz);
-      const slopeLen = Math.sqrt(horizLen * horizLen + dy * dy);
-      const slopeAngle = Math.atan2(dy, dz);
-      const midZ = (zStart + zEnd) * 0.5;
-      const midY = (yStart + yEnd) * 0.5;
-
-      this.addSubBox(width, 0.24, slopeLen + 0.5, x, midY - 0.12, midZ, M.sootBrick, false, true, 2.4, 2.4, -slopeAngle, 0, 0);
-      this.addSubBox(width + 0.3, 0.24, slopeLen + 0.5, x, midY + 2.55, midZ, M.sootBrick, false, true, 2.4, 2.4, -slopeAngle, 0, 0);
-
-      const steps = 14;
-      for (let i = 0; i < steps; i++) {
-        const t = (i + 0.5) / steps;
-        const sz = zStart + dz * t;
-        const sy = yStart + dy * t;
-        this.addSubBox(width - 0.12, 0.14, horizLen / steps + 0.08, x, sy - 0.05, sz, M.travertineFine, false, true, 1.5);
-      }
-
-      const wallH = Math.abs(dy) + 3.0;
-      const wallMidY = Math.min(yStart, yEnd) + wallH * 0.5 - 0.2;
-      this.addSubBox(0.3, wallH, horizLen + 1.4, x - width * 0.5 - 0.15, wallMidY, midZ, M.sootBrick, false, true, 2.5);
-      this.addSubBox(0.3, wallH, horizLen + 1.4, x + width * 0.5 + 0.15, wallMidY, midZ, M.sootBrick, false, true, 2.5);
-
-      this.subBatch.add(new THREE.SphereGeometry(0.11, 8, 8), sconceMat, x, midY + 2.1, midZ, 0, 0, 0, false, false);
-    };
-
-    buildRampCorridor(-8.35, -5.4, -11.6, UPPER_Y, SUB_Y, 1.85);
-    this.addSubBox(3.4, 0.24, 1.9, -7.7, SUB_Y - 0.12, -11.6, M.sootBrick);
-    this.addSubBox(3.4, 0.24, 1.9, -7.7, SUB_Y + 2.55, -11.6, M.sootBrick);
-    this.addSubBox(3.4, 2.7, 0.3, -7.7, SUB_Y + 1.3, -12.6, M.sootBrick);
-    this.addSubBox(3.4, 2.7, 0.3, -7.7, SUB_Y + 1.3, -10.6, M.sootBrick);
-    this.addSubBox(0.3, 2.7, 2.2, -9.35, SUB_Y + 1.3, -11.6, M.sootBrick);
-
-    this.addSubBox(2.6, 0.24, 2.2, 8.4, UPPER_Y - 0.12, -15.3, M.sootBrick);
-    this.addSubBox(2.6, 0.24, 2.2, 8.4, UPPER_Y + 2.75, -15.3, M.sootBrick);
-    this.addSubBox(2.8, 2.9, 0.3, 8.4, UPPER_Y + 1.4, -16.45, M.sootBrick);
-    this.addSubBox(0.3, 2.9, 2.4, 9.7, UPPER_Y + 1.4, -15.3, M.sootBrick);
-    buildRampCorridor(8.65, -14.5, -10.0, UPPER_Y, SUB_Y, 1.85);
-
-    buildRampCorridor(15.5, -5.4, -9.8, UPPER_Y, SUB_Y, 1.85);
-
-    this.addSubBox(10.5, 0.24, 1.95, 11.4, SUB_Y - 0.12, -9.8, M.sootBrick);
-    this.addSubBox(10.5, 0.24, 1.95, 11.4, SUB_Y + 2.55, -9.8, M.sootBrick);
-    this.addSubBox(10.5, 2.7, 0.3, 11.4, SUB_Y + 1.3, -8.8, M.sootBrick);
-    this.addSubBox(5.2, 2.7, 0.3, 12.0, SUB_Y + 1.3, -10.8, M.sootBrick);
-    this.addSubBox(0.3, 2.7, 2.2, 16.55, SUB_Y + 1.3, -9.8, M.sootBrick);
+    const tunnelSconces: Array<[number, number, number]> = [
+      [-18.0, -1.9 + 2.0, 10.7],   // Tunnel A ramp mid
+      [-25.8, SUB_Y + 2.2, 8.5],   // Tunnel A/B junction
+      [-12.0, SUB_Y + 2.2, 12.9],  // Great Drain West-Mid
+      [  0.0, SUB_Y + 2.2, 12.9],  // Great Drain Center beneath Great Bath!
+      [ 10.8, -1.9 + 2.0, 12.9],   // Tunnel B ramp mid
+      [-30.0, -1.9 + 2.0, -7.5],   // Tunnel C ramp mid
+    ];
+    for (const [sx, sy, sz] of tunnelSconces) {
+      this.subBatch.add(new THREE.SphereGeometry(0.11, 8, 8), sconceMat, sx, sy, sz, 0, 0, 0, false, false);
+      this.addFlameBillboard(sx, sy + 0.14, sz, 0.24, true);
+    }
   }
 
   private buildPools(): void {
-    const M = this.assets.materials;
+    const jetMat = new THREE.MeshStandardMaterial({
+      color: 0x8de0cf,
+      transparent: true,
+      opacity: 0.72,
+      roughness: 0.12,
+    });
+
     for (const rect of POOLS) {
       const w = rect.maxX - rect.minX;
       const d = rect.maxZ - rect.minZ;
       const cx = (rect.minX + rect.maxX) * 0.5;
       const cz = (rect.minZ + rect.maxZ) * 0.5;
-      const depth = UPPER_Y - rect.floorY;
 
-      // Basin floor & 4 walls batched into ONE poolMarble draw call!
-      this.addUpperBox(w + 0.3, 0.22, d + 0.3, cx, rect.floorY - 0.11, cz, M.poolMarble, false, true, 2.0);
-      this.addUpperBox(w + 0.2, depth + 0.16, 0.18, cx, rect.floorY + depth * 0.5, rect.minZ - 0.06, M.poolMarble, false, true, 2.0);
-      this.addUpperBox(w + 0.2, depth + 0.16, 0.18, cx, rect.floorY + depth * 0.5, rect.maxZ + 0.06, M.poolMarble, false, true, 2.0);
-      this.addUpperBox(0.18, depth + 0.16, d + 0.2, rect.minX - 0.06, rect.floorY + depth * 0.5, cz, M.poolMarble, false, true, 2.0);
-      this.addUpperBox(0.18, depth + 0.16, d + 0.2, rect.maxX + 0.06, rect.floorY + depth * 0.5, cz, M.poolMarble, false, true, 2.0);
-
-      // Raised bevelled wet-sheen marble coping rim (batched!)
-      const rimH = 0.12;
-      const rimW = 0.28;
-      this.addUpperBox(w + rimW * 2, rimH, rimW, cx, rimH * 0.5, rect.minZ - rimW * 0.4, M.wetMarble, false, true, 2.0);
-      this.addUpperBox(w + rimW * 2, rimH, rimW, cx, rimH * 0.5, rect.maxZ + rimW * 0.4, M.wetMarble, false, true, 2.0);
-      this.addUpperBox(rimW, rimH, d, rect.minX - rimW * 0.4, rimH * 0.5, cz, M.wetMarble, false, true, 2.0);
-      this.addUpperBox(rimW, rimH, d, rect.maxX + rimW * 0.4, rimH * 0.5, cz, M.wetMarble, false, true, 2.0);
-
-      // Recessed marble steps descending into the pool (batched!)
-      for (let s = 0; s < 3; s++) {
-        const sy = -0.28 * (s + 1);
-        const stepDepth = 0.34;
-        if (rect.stepSide === 'south') {
-          this.addUpperBox(w * 0.55, 0.28, stepDepth, cx, sy + 0.14, rect.maxZ - stepDepth * (s + 0.5), M.polishedMarble, false, true, 2.0);
-        } else if (rect.stepSide === 'east') {
-          this.addUpperBox(stepDepth, 0.28, d * 0.55, rect.maxX - stepDepth * (s + 0.5), sy + 0.14, cz, M.polishedMarble, false, true, 2.0);
-        } else if (rect.stepSide === 'west') {
-          this.addUpperBox(stepDepth, 0.28, d * 0.55, rect.minX + stepDepth * (s + 0.5), sy + 0.14, cz, M.polishedMarble, false, true, 2.0);
-        }
-      }
-
-      // Custom GLSL Roman water surface
-      const waterMat = createRomanWaterMaterial(this.assets.causticsTex);
+      // Authentic Aquae Sulis mineral water shader (emerald-jade Great Bath, pale aqua Circular Bath, etc.)
+      const isCircle = Boolean(rect.circle);
+      const waterMat = createRomanWaterMaterial(this.assets.causticsTex, rect.waterStyle, isCircle);
       waterMat.uniforms.uTempNorm.value = Math.min(1, Math.max(0, (rect.targetTemp - 14) / 34));
-      const waterGeo = new THREE.PlaneGeometry(w - 0.04, d - 0.04, 20, 20);
+
+      const waterGeo = rect.circle
+        ? new THREE.CircleGeometry(rect.circle.radius - 0.03, 36)
+        : new THREE.PlaneGeometry(w - 0.06, d - 0.06, rect.id === 'impluvium' ? 32 : 18, rect.id === 'impluvium' ? 20 : 18);
+
       const waterMesh = new THREE.Mesh(waterGeo, waterMat);
       waterMesh.rotation.x = -Math.PI / 2;
-      waterMesh.position.set(cx, rect.waterY, cz);
+      waterMesh.position.set(rect.circle ? rect.circle.cx : cx, rect.waterY, rect.circle ? rect.circle.cz : cz);
       this.upperGroup.add(waterMesh);
+
+      // Seamless water extension into the South semicircular apse of the West Caldarium!
+      let extraWaterMesh: THREE.Mesh | undefined;
+      if (rect.id === 'caldarium_east') {
+        const apseGeo = new THREE.CircleGeometry(2.54, 24, Math.PI, Math.PI);
+        extraWaterMesh = new THREE.Mesh(apseGeo, waterMat);
+        extraWaterMesh.rotation.x = -Math.PI / 2;
+        extraWaterMesh.position.set(-29.0, rect.waterY, 6.2);
+        this.upperGroup.add(extraWaterMesh);
+      }
 
       const poolState: PoolState = {
         id: rect.id,
@@ -1002,44 +1215,45 @@ export class BathhouseWorld {
         rect,
         state: poolState,
         waterMesh,
+        extraWaterMesh,
         waterMat,
       };
 
-      if (rect.id === 'impluvium' || rect.id === 'frigidarium') {
+      // Animated Thermal Inflow Jets (Great Bath NW oblique fountain + Circular Bath cold spout)
+      if (rect.id === 'impluvium') {
         const spout = this.assets.cloneModel('lion_spout');
-        const jetGeo = new THREE.CylinderGeometry(0.045, 0.075, 1.05, 10);
-        const jetMat = new THREE.MeshStandardMaterial({
-          color: 0xa6e9f2,
-          transparent: true,
-          opacity: 0.72,
-          roughness: 0.1,
-        });
-        const jet = new THREE.Mesh(jetGeo, jetMat);
-
-        if (rect.id === 'impluvium') {
-          this.addUpperBox(0.95, 1.25, 0.55, 0, 0.62, 0.35, M.travertineFine, true, true, 1.5);
-          spout.position.set(0, 0.92, 0.63);
-          jet.position.set(0, 0.38, 0.96);
-          jet.rotation.x = 0.35;
-        } else {
-          this.addUpperBox(0.95, 1.25, 0.55, -18.85, 0.62, 0, M.travertineFine, true, true, 1.5, 1.5, false, 0, Math.PI / 2, 0);
-          spout.position.set(-18.56, 0.92, 0);
-          spout.rotation.y = Math.PI / 2;
-          jet.position.set(-18.22, 0.38, 0);
-          jet.rotation.z = -0.35;
-        }
+        spout.position.set(-9.18, 0.78, -4.32);
+        spout.rotation.y = Math.PI * 0.25; // angled diagonally SE into the Great Bath (authentic 39-deg orientation!)
+        const jet = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.095, 1.35, 10), jetMat);
+        jet.position.set(-8.82, 0.24, -3.96);
+        jet.rotation.order = 'YXZ';
+        jet.rotation.y = Math.PI * 0.25;
+        jet.rotation.x = 0.42;
+        this.upperGroup.add(spout, jet);
+        runtime.waterJet = jet;
+      } else if (rect.id === 'frigidarium') {
+        const spout = this.assets.cloneModel('lion_spout');
+        spout.position.set(-22.62, 0.62, 0.0);
+        spout.rotation.y = Math.PI / 2;
+        const jet = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.068, 0.95, 10), jetMat);
+        jet.position.set(-22.25, 0.22, 0.0);
+        jet.rotation.z = -0.38;
         this.upperGroup.add(spout, jet);
         runtime.waterJet = jet;
       }
 
+      // Interactive Bronze Aqueduct Sluice Valves
       if (rect.id === 'impluvium' || rect.id === 'frigidarium' || rect.id === 'tepidarium') {
         const valve = this.assets.cloneModel('aqueduct_valve');
         if (rect.id === 'impluvium') {
-          valve.position.set(2.2, 0.0, 0.2);
+          // Beside the Mendip lead supply channel feeding the Great Bath NW corner from the Sacred Spring!
+          valve.position.set(-10.85, 0.0, -5.85);
+          valve.rotation.y = Math.PI * 0.25;
         } else if (rect.id === 'frigidarium') {
-          valve.position.set(-12.0, 0.0, -3.5);
+          valve.position.set(-15.5, 0.0, -4.4);
+          valve.rotation.y = 0;
         } else {
-          valve.position.set(12.2, 0.0, 3.2);
+          valve.position.set(16.8, 0.0, 4.6);
           valve.rotation.y = Math.PI;
         }
         this.upperGroup.add(valve);
@@ -1047,38 +1261,91 @@ export class BathhouseWorld {
         this.interactables.push({
           id: `valve_${rect.id}`,
           kind: 'valve',
-          label: `${rect.name} Aqueduct Valve`,
+          label: `${rect.name} Thermal Sluice Valve`,
           position: valve.position.clone().add(new THREE.Vector3(0, 0.65, 0)),
-          radius: 2.3,
+          radius: 2.35,
           refId: rect.id,
         });
       }
 
       this.pools.set(rect.id, runtime);
     }
+
+    // 6th Aquae Sulis Water Body: THE SACRED SPRING (King's Spring 46°C Octagonal Thermal Reservoir!)
+    this.sacredSpringWaterMat = createRomanWaterMaterial(this.assets.causticsTex, 'sacred_spring_teal', false);
+    this.sacredSpringWaterMat.uniforms.uTempNorm.value = 1.0;
+    this.sacredSpringWaterMat.uniforms.uClarity.value = 0.88;
+    const springMesh = new THREE.Mesh(new THREE.PlaneGeometry(7.52, 6.72, 20, 20), this.sacredSpringWaterMat);
+    springMesh.rotation.x = -Math.PI / 2;
+    springMesh.position.set(-12.0, -0.35, -18.6);
+    this.upperGroup.add(springMesh);
+
+    // Animated geothermal thermal rush pouring out through the arched brick Spring Overflow Culvert!
+    const overflowJet = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.16, 0.95, 10), jetMat);
+    overflowJet.position.set(-8.12, -0.05, -18.6);
+    overflowJet.rotation.z = Math.PI * 0.42;
+    this.upperGroup.add(overflowJet);
+    this.springOverflowJet = overflowJet;
   }
 
   private buildDoors(): void {
+    const bronze = this.assets.materials.antiqueBronze;
+    const iron = this.assets.materials.forgedIron;
+
     for (const spec of DOORS) {
       const doorGroup = new THREE.Group();
       doorGroup.position.set(spec.x, spec.y, spec.z);
       doorGroup.rotation.y = spec.rotY;
 
-      const frame = this.assets.cloneModel('roman_door_frame');
-      doorGroup.add(frame);
-
-      const pivot = new THREE.Group();
-      pivot.position.set(-spec.width * 0.49, 0, 0);
-      const leaf = this.assets.cloneModel('roman_door_leaf');
-      pivot.add(leaf);
-      doorGroup.add(pivot);
-
+      let pivot: THREE.Object3D;
+      let pivotRight: THREE.Object3D | undefined;
       let barMesh: THREE.Object3D | undefined;
-      if (spec.barrable) {
-        barMesh = this.assets.cloneModel('door_bar');
-        barMesh.position.set(1.22, 0.92, 0.34);
-        barMesh.rotation.z = Math.PI / 2 - 0.14;
-        doorGroup.add(barMesh);
+
+      if (spec.isEntranceGate) {
+        // Monumental Twin-Leaf Roman Bronze Grille Gate fitting the 3.6m Temple Precinct East Archway!
+        const leafW = 1.72;
+        const leafH = 3.15;
+        const buildGateLeaf = (dir: number): THREE.Group => {
+          const leafPivot = new THREE.Group();
+          leafPivot.position.set(dir * -1.75, 0, 0);
+          const buildBar = (w: number, h: number, d: number, lx: number, ly: number, mat: THREE.Material) => {
+            const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+            m.position.set(dir * lx, ly, 0);
+            m.castShadow = true;
+            m.receiveShadow = true;
+            leafPivot.add(m);
+          };
+          // Outer bronze frame rails
+          buildBar(0.10, leafH, 0.10, 0.05, leafH * 0.5, bronze);
+          buildBar(0.10, leafH, 0.10, leafW - 0.05, leafH * 0.5, bronze);
+          buildBar(leafW, 0.12, 0.12, leafW * 0.5, 0.10, bronze);
+          buildBar(leafW, 0.12, 0.12, leafW * 0.5, 1.55, bronze);
+          buildBar(leafW, 0.12, 0.12, leafW * 0.5, leafH - 0.06, bronze);
+          // Vertical forged-iron spear pickets
+          for (let i = 1; i <= 5; i++) {
+            buildBar(0.045, leafH - 0.16, 0.045, (leafW / 6) * i, leafH * 0.5, iron);
+          }
+          return leafPivot;
+        };
+        pivot = buildGateLeaf(1);
+        pivotRight = buildGateLeaf(-1);
+        doorGroup.add(pivot, pivotRight);
+      } else {
+        const frame = this.assets.cloneModel('roman_door_frame');
+        doorGroup.add(frame);
+
+        pivot = new THREE.Group();
+        pivot.position.set(-spec.width * 0.49, 0, 0);
+        const leaf = this.assets.cloneModel('roman_door_leaf');
+        pivot.add(leaf);
+        doorGroup.add(pivot);
+
+        if (spec.barrable) {
+          barMesh = this.assets.cloneModel('door_bar');
+          barMesh.position.set(1.22, 0.92, 0.34);
+          barMesh.rotation.z = Math.PI / 2 - 0.14;
+          doorGroup.add(barMesh);
+        }
       }
 
       this.upperGroup.add(doorGroup);
@@ -1086,6 +1353,7 @@ export class BathhouseWorld {
       const runtime: DoorRuntime = {
         spec,
         pivot,
+        pivotRight,
         barMesh,
         open: false,
         barred: false,
@@ -1099,100 +1367,119 @@ export class BathhouseWorld {
         kind: 'door',
         label: spec.label,
         position: new THREE.Vector3(spec.x, spec.y + 1.3, spec.z),
-        radius: 2.4,
+        radius: spec.isEntranceGate ? 3.2 : 2.4,
         refId: spec.id,
       });
 
       if (spec.barrable) {
+        // Transform exterior locking bar offset (lx=+0.85, lz=+0.42) into world space using spec.rotY!
+        const cosR = Math.cos(spec.rotY);
+        const sinR = Math.sin(spec.rotY);
+        const barWorldX = spec.x + 0.85 * cosR + 0.42 * sinR;
+        const barWorldZ = spec.z - 0.85 * sinR + 0.42 * cosR;
         this.interactables.push({
           id: `${spec.id}_bar`,
           kind: 'door_bar',
           label: 'Caldarium Exterior Timber Bar',
-          position: new THREE.Vector3(spec.x + 0.95, spec.y + 1.25, spec.z + 0.48),
-          radius: 2.2,
+          position: new THREE.Vector3(barWorldX, spec.y + 1.25, barWorldZ),
+          radius: 2.35,
           refId: spec.id,
         });
       }
     }
   }
 
-  private buildArchitectureAndProps(): void {
-    // 1. Fluted Corinthian Columns (.glb)
+  private buildPropsAndFixtures(): void {
+    // 1. Register exact colliders for Great Bath piers, Drinking Pedestal, Temple Altar, Tholos & Portico Columns!
     for (const [cx, cz] of COLUMN_POSITIONS) {
-      const col = this.assets.cloneModel('column_corinthian');
-      col.position.set(cx, UPPER_Y, cz);
-      this.upperGroup.add(col);
-      this.colliders.push({ x: cx, z: cz, r: 0.44, yMin: -0.5, yMax: 5.5 });
+      if (cx === -7.2 && cz === -32.0) {
+        // Temple Precinct Sacrificial Altar
+        this.colliders.push({ x: cx, z: cz, r: 1.35, yMin: -0.5, yMax: 2.5 });
+      } else if (cx === 1.5 && cz === -32.0) {
+        // Circular Peripteral Tholos Shrine
+        this.colliders.push({ x: cx, z: cz, r: 3.15, yMin: -0.5, yMax: 6.5 });
+      } else if (cx === 0.0 && cz === -5.15) {
+        // Great Bath North Drinking Pedestal
+        this.colliders.push({ x: cx, z: cz, r: 0.72, yMin: -0.5, yMax: 2.5 });
+      } else {
+        // Great Bath stepped masonry piers
+        this.colliders.push({ x: cx, z: cz, r: 0.62, yMin: -0.5, yMax: 6.0 });
+        this.addContactShadow(cx, UPPER_Y, cz, 0.86, 0.86);
+      }
     }
 
-    // 2. Monumental Arched Colonnade Portals
-    const archWest = this.assets.cloneModel('arch_colonnade');
-    archWest.position.set(-9.0, UPPER_Y, 0);
-    archWest.rotation.y = Math.PI / 2;
-    archWest.scale.set(1.04, 1.0, 1.2);
-    this.upperGroup.add(archWest);
+    // Temple Precinct North & East Portico columns + Temple raised podium columns
+    for (const cx of [-21.0, -17.5, -14.0, -10.5, -7.0, -3.5, 0.0, 3.5]) {
+      this.colliders.push({ x: cx, z: -37.0, r: 0.34, yMin: -0.5, yMax: 5.0 });
+    }
+    for (const cz of [-37.0, -34.4, -29.6, -26.8]) {
+      this.colliders.push({ x: 5.2, z: cz, r: 0.34, yMin: -0.5, yMax: 5.0 });
+    }
+    for (const fz of [-35.45, -33.15, -30.85, -28.55]) {
+      this.colliders.push({ x: -15.35, z: fz, r: 0.44, yMin: 1.5, yMax: 9.5 });
+    }
+    this.colliders.push({ x: -17.25, z: -35.45, r: 0.44, yMin: 1.5, yMax: 9.5 });
+    this.colliders.push({ x: -17.25, z: -28.55, r: 0.44, yMin: 1.5, yMax: 9.5 });
 
-    const archEast = this.assets.cloneModel('arch_colonnade');
-    archEast.position.set(9.0, UPPER_Y, 0);
-    archEast.rotation.y = Math.PI / 2;
-    archEast.scale.set(1.04, 1.0, 1.2);
-    this.upperGroup.add(archEast);
-
-    // 3. Carved Alcove Niches + Sculpted Classical Marble Statues
-    const statueAlcoves: Array<{ x: number; z: number; rotY: number; bust?: boolean }> = [
-      { x: -15.0, z: -4.45, rotY: 0 },
-      { x: -15.0, z: 4.45, rotY: Math.PI },
-      { x: -20.42, z: 0.0, rotY: Math.PI / 2 },
-      { x: 20.42, z: 0.0, rotY: -Math.PI / 2 },
-      { x: -5.2, z: -16.92, rotY: 0, bust: true },
-      { x: 5.2, z: -16.92, rotY: 0, bust: true },
+    // 2. Sculpted Classical Marble Statues & Busts in authentic niches (Circular Bath, East Baths, Great Bath!)
+    const statues: Array<{ x: number; y: number; z: number; rotY: number; bust?: boolean; scale?: number }> = [
+      // Circular Bath North & South wall alcoves
+      { x: -19.2, y: 0.0, z: -5.05, rotY: 0, scale: 0.85 },
+      { x: -19.2, y: 0.0, z: 5.05, rotY: Math.PI, scale: 0.85 },
+      // East Baths North Apse plinth statue
+      { x: 20.4, y: 0.48, z: -8.12, rotY: 0, scale: 0.82 },
+      // Great Bath East & West schola flanking busts
+      { x: -13.1, y: 0.0, z: -4.2, rotY: Math.PI / 2, bust: true, scale: 0.92 },
+      { x: 13.1, y: 0.0, z: -4.2, rotY: -Math.PI / 2, bust: true, scale: 0.92 },
     ];
-    for (const al of statueAlcoves) {
-      const niche = this.assets.cloneModel('alcove_niche');
-      niche.position.set(al.x, UPPER_Y, al.z);
-      niche.rotation.y = al.rotY;
-      this.upperGroup.add(niche);
-
-      const statue = this.assets.cloneModel(al.bust ? 'bust_imperial' : 'statue_classical');
-      statue.position.set(al.x, UPPER_Y + 0.96, al.z);
-      statue.rotation.y = al.rotY;
-      statue.scale.setScalar(al.bust ? 0.68 : 0.72);
-      this.upperGroup.add(statue);
+    for (const st of statues) {
+      const m = this.assets.cloneModel(st.bust ? 'bust_imperial' : 'statue_classical');
+      m.position.set(st.x, st.y, st.z);
+      m.rotation.y = st.rotY;
+      m.scale.setScalar(st.scale ?? 0.82);
+      this.upperGroup.add(m);
+      this.addContactShadow(st.x, st.y, st.z, 0.55, 0.55);
+      this.colliders.push({ x: st.x, z: st.z, r: 0.45, yMin: st.y - 0.4, yMax: st.y + 2.5 });
     }
 
-    // Imperial Bust & Gaius's Lectern on Atrium Dais
+    // 3. Gaius's Architect Dais inside Great Bath South-Central Rectangular Exedra (X[-2.55..2.55], Z[8.85..10.95])
     const daisBust = this.assets.cloneModel('bust_imperial');
-    daisBust.position.set(8.0, GAIUS_DAIS.topY, -4.0);
-    daisBust.rotation.y = -Math.PI * 0.75;
+    daisBust.position.set(1.85, GAIUS_DAIS.topY, 10.25);
+    daisBust.rotation.y = -Math.PI * 0.78;
     this.upperGroup.add(daisBust);
 
     const desk = this.assets.cloneModel('linen_stand');
-    desk.position.set(5.6, GAIUS_DAIS.topY, -2.5);
-    desk.rotation.y = Math.PI / 2;
+    desk.position.set(-1.25, GAIUS_DAIS.topY, 9.65);
+    desk.rotation.y = Math.PI;
     for (let i = 0; i < 3; i++) {
       const t = desk.getObjectByName(`TowelStack_${i}`);
       if (t) t.visible = false;
     }
     this.upperGroup.add(desk);
     const ledgerScroll = this.assets.cloneModel('contract_scroll');
-    ledgerScroll.position.set(5.6, GAIUS_DAIS.topY + 0.98, -2.5);
+    ledgerScroll.position.set(-1.25, GAIUS_DAIS.topY + 0.98, 9.65);
     this.upperGroup.add(ledgerScroll);
-    this.colliders.push({ x: 5.6, z: -2.5, r: 0.6, yMin: 0, yMax: 2.0 });
+    this.colliders.push({ x: -1.25, z: 9.65, r: 0.55, yMin: 0, yMax: 2.0 });
 
-    // 4. Apodyterium Wooden Cubby Racks
+    // 4. Apodyterium Wooden Cubby Racks inside Great Bath North-Central Exedra (Z = -10.35, facing South +Z!)
     let slotCounter = 0;
     for (const rackSpec of CUBBY_RACKS) {
       const rack = this.assets.cloneModel('cubby_rack');
       rack.position.set(rackSpec.x, UPPER_Y, rackSpec.z);
       rack.rotation.y = rackSpec.rotY;
       this.upperGroup.add(rack);
-      this.colliders.push({ x: rackSpec.x, z: rackSpec.z, r: 0.65, yMin: -0.5, yMax: 2.5 });
+      this.addContactShadow(rackSpec.x, UPPER_Y, rackSpec.z + 0.14, 0.78, 0.48);
+      this.colliders.push({ x: rackSpec.x, z: rackSpec.z, r: 0.52, yMin: -0.5, yMax: 2.5 });
 
       for (let s = 0; s < 2; s++) {
         const purseNode = rack.getObjectByName(`LootPurse_${s}`) ?? undefined;
         if (purseNode) purseNode.visible = false;
         const cId = `cubby_${rackSpec.index}_${s}`;
-        const worldPos = new THREE.Vector3(rackSpec.x + 0.45, 1.05, rackSpec.z + (s === 0 ? -0.45 : 0.45));
+        const worldPos = new THREE.Vector3(
+          rackSpec.x + (s === 0 ? -0.36 : 0.36),
+          1.05,
+          rackSpec.z + 0.45
+        );
         const state: CubbySlotState = {
           id: cId,
           rackIndex: rackSpec.index,
@@ -1206,7 +1493,7 @@ export class BathhouseWorld {
         this.interactables.push({
           id: cId,
           kind: 'cubby',
-          label: `Changing Cubby #${slotCounter}`,
+          label: `Apodyterium Changing Cubby #${slotCounter}`,
           position: worldPos,
           radius: 2.1,
           refId: cId,
@@ -1218,35 +1505,44 @@ export class BathhouseWorld {
       }
     }
 
-    // 5. Marble Benches
+    // 5. Classical Stone & Marble Benches across the Great Bath Schola, Circular Bath & Caldarium
     const benches: Array<[number, number, number]> = [
-      [-6.3, 4.4, Math.PI / 2],
-      [-6.3, 7.6, Math.PI / 2],
-      [-15.0, 3.85, Math.PI],
-      [-15.0, -3.85, 0],
-      [-6.2, -7.2, Math.PI / 2],
-      [6.2, -7.2, -Math.PI / 2],
-      [0.0, -15.9, 0],
+      [-12.2, -2.8, Math.PI / 2],
+      [ 12.2, -2.8, -Math.PI / 2],
+      [ -4.2, -7.8, 0],
+      [  4.2, -7.8, 0],
+      [ -4.2,  7.8, Math.PI],
+      [  4.2,  7.8, Math.PI],
+      [-23.2, -3.4, Math.PI / 2],
+      [-23.2,  3.4, Math.PI / 2],
+      [-25.6,  3.8, -Math.PI / 2],
     ];
     for (const [bx, bz, rot] of benches) {
       const b = this.assets.cloneModel('bench_marble');
       b.position.set(bx, UPPER_Y, bz);
       b.rotation.y = rot;
       this.upperGroup.add(b);
-      this.colliders.push({ x: bx, z: bz, r: 0.72, yMin: -0.5, yMax: 1.0 });
+      this.addContactShadow(bx, UPPER_Y, bz, 0.95, 0.48);
+      this.colliders.push({ x: bx, z: bz, r: 0.65, yMin: -0.5, yMax: 1.0 });
     }
 
-    // 6. Tepidarium Oil & Strigil Grooming Alcoves
+    // 6. East Baths (Lucas Bath) Campanian Oil & Strigil Grooming Alcoves
     for (const alc of OIL_ALCOVES) {
       const bench = this.assets.cloneModel('bench_marble');
       bench.position.set(alc.benchX, UPPER_Y, alc.benchZ);
       bench.rotation.y = alc.rotY;
       this.upperGroup.add(bench);
+      this.addContactShadow(alc.benchX, UPPER_Y, alc.benchZ, 1.15, 0.55);
+
+      // Position bath oil amphora right alongside the grooming bench, always clear of pool & walls!
+      const amphX = alc.id === 'alcove_oil_2' ? alc.benchX + 0.15 : alc.benchX + 1.22;
+      const amphZ = alc.id === 'alcove_oil_2' ? alc.benchZ + 1.22 : alc.benchZ;
 
       const amphora = this.assets.cloneModel('amphora_oil');
-      amphora.position.set(alc.x + 1.15, UPPER_Y, alc.z);
+      amphora.position.set(amphX, UPPER_Y, amphZ);
       this.upperGroup.add(amphora);
-      this.colliders.push({ x: alc.x + 1.15, z: alc.z, r: 0.42, yMin: -0.5, yMax: 1.3 });
+      this.addContactShadow(amphX, UPPER_Y, amphZ, 0.42, 0.42);
+      this.colliders.push({ x: amphX, z: amphZ, r: 0.40, yMin: -0.5, yMax: 1.3 });
 
       const glow = new THREE.Mesh(
         new THREE.RingGeometry(0.18, 0.28, 16),
@@ -1258,14 +1554,14 @@ export class BathhouseWorld {
         })
       );
       glow.rotation.x = -Math.PI / 2;
-      glow.position.set(alc.x + 1.15, 0.86, alc.z);
+      glow.position.set(amphX, 0.86, amphZ);
       glow.visible = false;
       this.upperGroup.add(glow);
 
       const state: OilAlcoveState = {
         id: alc.id,
-        x: alc.x + 1.15,
-        z: alc.z,
+        x: amphX,
+        z: amphZ,
         poisoned: false,
         poisonedByPlayer: false,
       };
@@ -1273,34 +1569,37 @@ export class BathhouseWorld {
       this.interactables.push({
         id: alc.id,
         kind: 'oil_amphora',
-        label: 'Bath Oil Amphora',
-        position: new THREE.Vector3(alc.x + 1.15, 0.75, alc.z),
+        label: 'Campanian Bath Oil Amphora',
+        position: new THREE.Vector3(amphX, 0.75, amphZ),
         radius: 2.2,
         refId: alc.id,
       });
     }
 
-    // 7. Linen Service Stands & Marble Labrum Wash Basin
+    // 7. Linen Service Stands & Carved Roman Labrum Rinse Basin
     const atriumStand = this.assets.cloneModel('linen_stand');
-    atriumStand.position.set(6.2, UPPER_Y, 4.2);
+    atriumStand.position.set(12.2, UPPER_Y, 4.4);
     atriumStand.rotation.y = -Math.PI / 2;
     this.upperGroup.add(atriumStand);
     for (let i = 0; i < 3; i++) {
       const t = atriumStand.getObjectByName(`TowelStack_${i}`);
       if (t) this.atriumLinenStacks.push(t);
     }
-    this.colliders.push({ x: 6.2, z: 4.2, r: 0.65, yMin: -0.5, yMax: 1.5 });
+    this.addContactShadow(12.2, UPPER_Y, 4.4, 0.92, 0.62);
+    this.colliders.push({ x: 12.2, z: 4.4, r: 0.62, yMin: -0.5, yMax: 1.5 });
 
     const tepStand = this.assets.cloneModel('linen_stand');
-    tepStand.position.set(10.8, UPPER_Y, 3.6);
-    tepStand.rotation.y = Math.PI;
+    tepStand.position.set(16.2, UPPER_Y, -5.2);
+    tepStand.rotation.y = 0;
     this.upperGroup.add(tepStand);
     for (let i = 0; i < 3; i++) {
       const t = tepStand.getObjectByName(`TowelStack_${i}`);
       if (t) this.tepidariumLinenStacks.push(t);
     }
-    this.colliders.push({ x: 10.8, z: 3.6, r: 0.65, yMin: -0.5, yMax: 1.5 });
+    this.addContactShadow(16.2, UPPER_Y, -5.2, 0.92, 0.62);
+    this.colliders.push({ x: 16.2, z: -5.2, r: 0.62, yMin: -0.5, yMax: 1.5 });
 
+    // Classical Lathe Marble Labrum Rinse Basin on Great Bath East Schola (10.8, 0, 2.4)
     const labrumProfile = [
       new THREE.Vector2(0.01, 0.0),
       new THREE.Vector2(0.32, 0.0),
@@ -1321,7 +1620,7 @@ export class BathhouseWorld {
       new THREE.LatheGeometry(labrumProfile, 24),
       this.assets.materials.polishedMarble
     );
-    labrumMesh.position.set(3.55, 0.0, 4.2);
+    labrumMesh.position.set(10.85, 0.0, 2.4);
     labrumMesh.castShadow = true;
     labrumMesh.receiveShadow = true;
     const labrumRim = new THREE.Mesh(
@@ -1329,70 +1628,77 @@ export class BathhouseWorld {
       this.assets.materials.antiqueBronze
     );
     labrumRim.rotation.x = Math.PI / 2;
-    labrumRim.position.set(3.55, 0.90, 4.2);
+    labrumRim.position.set(10.85, 0.90, 2.4);
     const basinWater = new THREE.Mesh(
       new THREE.CircleGeometry(0.42, 20),
-      new THREE.MeshStandardMaterial({ color: 0x2c8da0, roughness: 0.14, metalness: 0.12 })
+      new THREE.MeshStandardMaterial({ color: 0x26826d, roughness: 0.14, metalness: 0.12 })
     );
     basinWater.rotation.x = -Math.PI / 2;
-    basinWater.position.set(3.55, 0.85, 4.2);
+    basinWater.position.set(10.85, 0.85, 2.4);
     this.upperGroup.add(labrumMesh, labrumRim, basinWater);
-    this.colliders.push({ x: 3.55, z: 4.2, r: 0.52, yMin: -0.5, yMax: 1.3 });
+    this.addContactShadow(10.85, UPPER_Y, 2.4, 0.62, 0.62);
+    this.colliders.push({ x: 10.85, z: 2.4, r: 0.52, yMin: -0.5, yMax: 1.3 });
 
-    // 8. Pool Skimmer
+    // 8. Bronze Pool Skimmer resting along the Great Bath West Schola
     const skimmer = this.assets.cloneModel('tool_skimmer');
-    skimmer.position.set(-3.75, 0.72, 1.5);
+    skimmer.position.set(-10.85, 0.72, 2.2);
     skimmer.rotation.x = Math.PI * 0.44;
     skimmer.rotation.z = 0.18;
     this.upperGroup.add(skimmer);
     this.skimmerWorldMesh = skimmer;
 
-    // 9. Caldarium Bronze Steam Damper Vent
+    // 9. West Caldarium Bronze Steam Damper Vent (mounted on West box-flue heated wall!)
     const damper = this.assets.cloneModel('steam_damper');
-    damper.position.set(0.0, 1.65, -17.35);
+    damper.position.set(-35.38, 1.65, -3.0);
+    damper.rotation.y = Math.PI / 2;
     this.upperGroup.add(damper);
     this.damperLever = damper.getObjectByName('DamperLever') ?? undefined;
 
-    // 10. Grounded Contact Shadows (batched into 1 draw call!)
-    for (const [cx, cz] of COLUMN_POSITIONS) {
-      this.addContactShadow(cx, UPPER_Y, cz, 0.78, 0.78);
-    }
-    this.addContactShadow(3.55, UPPER_Y, 4.2, 0.62, 0.62);
-    this.addContactShadow(6.2, UPPER_Y, 4.2, 0.95, 0.65);
-    this.addContactShadow(10.8, UPPER_Y, 3.6, 0.95, 0.65);
-    for (const rack of CUBBY_RACKS) {
-      this.addContactShadow(rack.x + 0.18, UPPER_Y, rack.z, 0.62, 1.15);
-    }
-    for (const alc of OIL_ALCOVES) {
-      this.addContactShadow(alc.benchX, UPPER_Y, alc.benchZ, 1.25, 0.58);
-      this.addContactShadow(alc.x + 1.15, UPPER_Y, alc.z, 0.44, 0.44);
-    }
-
-    // Iron Ember Braziers + Dancing HDR Flames (batched!)
-    const braziers: Array<[number, number]> = [
-      [-6.8, -3.2],
-      [7.4, 8.8],
-      [18.8, 3.6],
-      [-5.6, -6.2],
-      [5.6, -6.2],
-      [0.0, -16.2],
+    // 10. Standing Roman Iron Braziers + Flickering HDR Flames (aligned to lightingShader.ts firelights!)
+    const braziers: Array<[number, number, number]> = [
+      // Great Bath Hall 4 corners + Gaius Dais flanker
+      [-11.4, UPPER_Y, -6.4],
+      [ 11.4, UPPER_Y, -6.4],
+      [-11.4, UPPER_Y,  6.4],
+      [ 11.4, UPPER_Y,  6.4],
+      [-2.05, GAIUS_DAIS.topY, 9.2],
+      // Sacred Spring viewing galleries
+      [ -5.75, UPPER_Y, -16.2],
+      [ -9.4, UPPER_Y, -13.6],
+      // Temple of Sulis Minerva Cella flanking the gilded cult statue
+      [-19.2, 2.0, -33.15],
+      [-19.2, 2.0, -30.85],
+      // West Caldarium & Circular Domed Laconicum central charcoal brazier
+      [-28.0, UPPER_Y, -4.4],
+      [-38.4, UPPER_Y,  1.8],
+      // East Baths (Lucas Bath) East Apse brazier
+      [ 26.2, UPPER_Y, -2.8],
     ];
-    for (const [bx, bz] of braziers) {
+    for (const [bx, by, bz] of braziers) {
       const br = this.assets.cloneModel('brazier_iron');
-      br.position.set(bx, UPPER_Y, bz);
+      br.position.set(bx, by, bz);
       this.upperGroup.add(br);
-      this.addContactShadow(bx, UPPER_Y, bz, 0.56, 0.56);
-      this.addFlameBillboard(bx, UPPER_Y + 1.18, bz, 0.36, false);
-      this.colliders.push({ x: bx, z: bz, r: 0.36, yMin: -0.5, yMax: 1.4 });
+      this.addContactShadow(bx, by, bz, 0.52, 0.52);
+      this.addFlameBillboard(bx, by + 1.18, bz, 0.36, false);
+      this.colliders.push({ x: bx, z: bz, r: 0.36, yMin: by - 0.5, yMax: by + 1.5 });
     }
 
-    // Hanging Roman Bronze Oil Lamps
+    // Sacred Flame burning atop the bronze fire-bowl of the Temple Sacrificial Altar (-7.2, 1.94, -32.0)!
+    this.addFlameBillboard(-7.2, 2.22, -32.0, 0.58, false);
+    this.addFlameBillboard(-7.15, 2.15, -31.95, 0.42, false);
+
+    // Hanging Roman Bronze Oil Lamps suspended cleanly from solid aisle ceilings & vault ribs
     const lamps: Array<[number, number, number]> = [
-      [-6.5, 5.4, 3.5],
-      [6.5, 5.4, 3.5],
-      [-15.0, 5.4, 0.0],
-      [15.0, 5.4, 0.0],
-      [0.0, 5.4, -11.5],
+      [-8.0, 6.85, -6.9],
+      [ 8.0, 6.85, -6.9],
+      [-8.0, 6.85,  6.9],
+      [ 8.0, 6.85,  6.9],
+      [-6.5, 5.10, -19.5],
+      [-12.0, 5.10, -13.6],
+      [-22.2, 5.60, 0.0],
+      [-16.2, 5.60, 0.0],
+      [ 16.0, 5.60, 0.0],
+      [ 24.8, 5.60, 0.0],
     ];
     for (const [lx, ly, lz] of lamps) {
       this.placeOilLamp(lx, ly, lz, 1.0, false);
@@ -1414,13 +1720,13 @@ export class BathhouseWorld {
     this.upperGroup.add(this.skyDome.mesh);
 
     const softParticleTex = createSoftParticleTexture();
-    this.dustMotes = new SunlitDustMotes(140, softParticleTex);
+    this.dustMotes = new SunlitDustMotes(180, softParticleTex);
     this.upperGroup.add(this.dustMotes.points);
 
-    // Subterranean furnace mouth glowing fire tongues
-    this.addFlameBillboard(0.0, SUB_Y + 0.92, -14.7, 0.68, true);
+    // Subterranean West Hypocaust Furnace mouth roaring fire tongues (faces East +X at -32.98, SUB_Y + 0.92, 0.0!)
+    this.addFlameBillboard(-32.98, SUB_Y + 0.92, 0.0, 0.70, true);
 
-    // Volumetric Mediterranean Sunlight Shafts dynamically aligned to sunDir from every skylight aperture!
+    // Volumetric Clerestory & Oculus Sunlight Shafts across Aquae Sulis!
     const addShaft = (topX: number, topY: number, topZ: number, rTop: number, rBot: number, len: number) => {
       const mat = createGodRayMaterial();
       const geo = new THREE.CylinderGeometry(rTop, rBot, len, 18, 1, true);
@@ -1429,36 +1735,62 @@ export class BathhouseWorld {
       this.godRayShafts.push({ mesh, mat, topPos: new THREE.Vector3(topX, topY, topZ), len });
     };
 
-    // Atrium Compluvium twin shafts (sleek ethereal beams that illuminate air without hazing frescoes!)
-    addShaft(-0.5, 5.8, 3.4, 1.1, 1.85, 7.0);
-    addShaft(1.0, 5.8, 3.9, 0.9, 1.6, 6.8);
-    // Frigidarium barrel-vault clerestory shaft
-    addShaft(-12.9, 9.4, 0.6, 1.1, 2.0, 10.6);
-    // Tepidarium barrel-vault clerestory shaft
-    addShaft(17.1, 9.4, 0.6, 1.1, 2.0, 10.6);
-    // Caldarium vaulted steam clerestory shaft
-    addShaft(1.8, 10.8, -9.5, 1.25, 2.35, 12.2);
+    // Great Bath Hall soaring South clerestory arched window sunbeams plunging diagonally onto the emerald pool!
+    addShaft(-8.0, 10.1, 4.9, 1.05, 1.95, 11.4);
+    addShaft(-4.0, 10.1, 4.9, 1.15, 2.05, 11.4);
+    addShaft( 0.0, 10.1, 4.9, 1.15, 2.05, 11.4);
+    addShaft( 4.0, 10.1, 4.9, 1.15, 2.05, 11.4);
+    addShaft( 8.0, 10.1, 4.9, 1.05, 1.95, 11.4);
+    // Circular Bath (Frigidarium) barrel-vault skylight shaft
+    addShaft(-19.1, 10.6, 0.3, 1.15, 2.1, 11.4);
+    // East Baths (Lucas Bath) barrel-vault skylight shaft
+    addShaft(20.4, 11.3, 0.3, 1.2, 2.2, 12.0);
+    // West Caldarium skylight shaft
+    addShaft(-29.8, 10.8, 0.3, 1.2, 2.3, 11.8);
+    // Circular Domed Laconicum central roof oculus shaft!
+    addShaft(-38.4, 7.1, 1.8, 0.85, 1.55, 7.8);
 
-    // Dense Rising Steam Fields (Caldarium + light wisps in Tepidarium)
+    // 1. Iconic gentle geothermal steam drifting across the emerald Great Bath water!
+    this.greatBathSteam = new SteamField(
+      this.assets.steamPuffTex,
+      { minX: -9.2, maxX: 9.2, minZ: -4.2, maxZ: 4.2, baseY: 0.02 },
+      18,
+      2.6,
+      [2.4, 4.2]
+    );
+    this.upperGroup.add(this.greatBathSteam.group);
+
+    // 2. Dense billowing 46°C geothermal steam inside the arched Sacred Spring (King's Spring)!
+    this.sacredSpringSteam = new SteamField(
+      this.assets.steamPuffTex,
+      { minX: -15.2, maxX: -8.8, minZ: -21.4, maxZ: -15.8, baseY: -0.1 },
+      20,
+      4.4,
+      [2.6, 4.4]
+    );
+    this.upperGroup.add(this.sacredSpringSteam.group);
+
+    // 3. Thick Caldarium & Laconicum steam clouds (stealth shroud!)
     this.caldariumSteam = new SteamField(
       this.assets.steamPuffTex,
-      { minX: -6.4, maxX: 6.4, minZ: -16.0, maxZ: -6.8, baseY: 0.15 },
+      { minX: -39.2, maxX: -25.4, minZ: -5.4, maxZ: 5.8, baseY: 0.15 },
       34,
       3.8,
       [2.6, 4.6]
     );
     this.upperGroup.add(this.caldariumSteam.group);
 
+    // 4. Light warm wisps rising over the East Lucas Bath
     this.tepidariumSteam = new SteamField(
       this.assets.steamPuffTex,
-      { minX: 12.6, maxX: 17.6, minZ: -2.0, maxZ: 2.0, baseY: 0.1 },
-      8,
+      { minX: 17.8, maxX: 23.0, minZ: -3.4, maxZ: 3.4, baseY: 0.08 },
+      9,
       2.2,
-      [1.8, 2.8]
+      [1.8, 2.9]
     );
     this.upperGroup.add(this.tepidariumSteam.group);
 
-    // Subterranean Furnace Rising Ember Sparks (silky circular glowing embers!)
+    // Subterranean West Hypocaust Furnace Rising Ember Sparks
     const sparkCount = 42;
     this.sparkPositions = new Float32Array(sparkCount * 3);
     this.sparkPhases = new Float32Array(sparkCount);
@@ -1486,81 +1818,81 @@ export class BathhouseWorld {
       {
         id: 'damper_caldarium',
         kind: 'damper',
-        label: 'Caldarium Steam Damper Vent',
-        position: new THREE.Vector3(0.0, 1.65, -17.15),
-        radius: 2.4,
+        label: 'West Caldarium Steam Damper Vent',
+        position: new THREE.Vector3(-35.2, 1.65, -3.0),
+        radius: 2.5,
         refId: 'caldarium',
       },
       {
         id: 'furnace_firebox',
         kind: 'furnace',
-        label: 'Hypocaust Furnace Firebox',
-        position: new THREE.Vector3(0.0, SUB_Y + 0.95, -14.2),
-        radius: 2.8,
+        label: 'West Hypocaust Furnace Firebox',
+        position: new THREE.Vector3(-32.5, SUB_Y + 0.95, 0.0),
+        radius: 2.9,
         refId: 'furnace',
       },
       {
         id: 'furnace_bellows',
         kind: 'bellows',
-        label: 'Furnace Draft Bellows',
-        position: new THREE.Vector3(1.55, SUB_Y + 0.9, -14.5),
-        radius: 2.3,
+        label: 'Hypocaust Draft Bellows',
+        position: new THREE.Vector3(-32.8, SUB_Y + 0.9, -1.55),
+        radius: 2.4,
         refId: 'bellows',
       },
       {
         id: 'praefurnium_woodpile',
         kind: 'woodpile',
         label: 'Oak Firewood Stack',
-        position: new THREE.Vector3(-4.6, SUB_Y + 0.5, -13.4),
+        position: new THREE.Vector3(-31.5, SUB_Y + 0.5, -3.4),
         radius: 2.4,
         refId: 'woodpile',
       },
       {
         id: 'linen_stand_atrium',
         kind: 'linen_stand',
-        label: 'Atrium Linen Service Stand',
-        position: new THREE.Vector3(6.0, 0.9, 4.2),
-        radius: 2.3,
+        label: 'Great Bath Linen Service Stand',
+        position: new THREE.Vector3(12.0, 0.9, 4.4),
+        radius: 2.35,
         refId: 'atrium',
       },
       {
         id: 'linen_stand_tepidarium',
         kind: 'linen_stand',
-        label: 'Tepidarium Linen Stand',
-        position: new THREE.Vector3(10.8, 0.9, 3.6),
-        radius: 2.3,
+        label: 'East Baths Linen Stand',
+        position: new THREE.Vector3(16.2, 0.9, -5.0),
+        radius: 2.35,
         refId: 'tepidarium',
       },
       {
         id: 'atrium_wash_basin',
         kind: 'wash_basin',
-        label: 'Linen Rinse Basin',
-        position: new THREE.Vector3(3.55, 0.85, 4.2),
-        radius: 2.2,
+        label: 'Marble Labrum Rinse Basin',
+        position: new THREE.Vector3(10.85, 0.85, 2.4),
+        radius: 2.25,
         refId: 'wash_basin',
       },
       {
         id: 'atrium_skimmer_rack',
         kind: 'skimmer_rack',
         label: 'Bronze Pool Skimmer',
-        position: new THREE.Vector3(-3.75, 0.9, 1.5),
-        radius: 2.2,
+        position: new THREE.Vector3(-10.85, 0.9, 2.2),
+        radius: 2.25,
         refId: 'skimmer',
       },
       {
         id: 'praefurnium_contracts',
         kind: 'contract_table',
         label: 'Wax-Sealed Roman Contract',
-        position: new THREE.Vector3(4.45, SUB_Y + 1.0, -11.2),
-        radius: 2.3,
+        position: new THREE.Vector3(-27.0, SUB_Y + 1.0, 3.18),
+        radius: 2.35,
         refId: 'contract',
       },
       {
         id: 'praefurnium_hemlock',
         kind: 'hemlock_stash',
         label: 'Hidden Hemlock Apothecary Phial',
-        position: new THREE.Vector3(4.52, SUB_Y + 1.0, -11.7),
-        radius: 2.1,
+        position: new THREE.Vector3(-27.48, SUB_Y + 1.0, 3.24),
+        radius: 2.2,
         refId: 'hemlock',
       }
     );
@@ -1571,7 +1903,7 @@ export class BathhouseWorld {
         kind: 'pool',
         label: p.name,
         position: new THREE.Vector3((p.minX + p.maxX) * 0.5, 0.0, (p.minZ + p.maxZ) * 0.5),
-        radius: Math.max(p.maxX - p.minX, p.maxZ - p.minZ) * 0.62 + 1.2,
+        radius: Math.max(p.maxX - p.minX, p.maxZ - p.minZ) * 0.62 + 1.4,
         refId: p.id,
       });
     }
@@ -1607,7 +1939,7 @@ export class BathhouseWorld {
     this.interactables.push({
       id,
       kind: 'blood',
-      label: 'Bloodstain on Marble',
+      label: 'Bloodstain on Flagstone',
       position: new THREE.Vector3(x, y + 0.1, z),
       radius: 2.0,
       refId: id,
@@ -1667,7 +1999,7 @@ export class BathhouseWorld {
         d.barMesh.position.set(0, 1.28, 0.31);
         d.barMesh.rotation.set(0, 0, 0);
       } else {
-        d.barMesh.position.set(1.22, 0.92, 0.31);
+        d.barMesh.position.set(1.22, 0.92, 0.34);
         d.barMesh.rotation.set(0, 0, Math.PI / 2 - 0.14);
       }
     }
@@ -1703,13 +2035,20 @@ export class BathhouseWorld {
     focusPos?: THREE.Vector3,
     roomId: RoomId = 'atrium'
   ): void {
-    // 0. Level visibility & dynamic shadow light culling
-    this.setActiveLevel(roomId);
+    // 0. Level & portal-aware wing + Somerset landscape visibility culling + dynamic shadow light toggling
+    const camY = focusPos ? focusPos.y : 0;
+    const camX = focusPos ? focusPos.x : 0;
+    const camZ = focusPos ? focusPos.z : 0;
+    const isAerial = camY > 6.0;
+    this.setActiveLevel(roomId, camY, camX, camZ);
 
-    // 1. Smooth door animations
+    // 1. Smooth door animations (including twin-leaf Temple Precinct bronze archway gates!)
     for (const d of this.doors.values()) {
       d.angle += (d.targetAngle - d.angle) * Math.min(1, dt * 7.5);
       d.pivot.rotation.y = d.angle;
+      if (d.pivotRight) {
+        d.pivotRight.rotation.y = -d.angle;
+      }
     }
 
     // 2. Steam Damper lever & Furnace firebox / bellows animations
@@ -1727,44 +2066,41 @@ export class BathhouseWorld {
       this.bellowsTop.rotation.x = Math.sin(this.bellowsPumpAnim * Math.PI) * 0.32;
     }
 
-    // 3. Dramatic Diurnal Sunlight & Tight Player-Following Shadow Frustum
+    // 3. Dramatic Diurnal Sunlight (southern angle pours crisp shafts through Great Bath South clerestory & illuminates East-facing Bath Gorgon Pediment!)
     const sunArc = phase === 'dawn' ? 0.16 : phase === 'dusk' ? 0.90 : 0.22 + dayProgress * 0.66;
-    const sunDirX = Math.cos(sunArc * Math.PI) * 0.26 + 0.22;
-    const sunDirY = 0.86 + Math.sin(sunArc * Math.PI) * 0.10;
-    const sunDirZ = 0.24;
+    const sunDirX = Math.cos(sunArc * Math.PI) * 0.34 + 0.32; // Eastward bias illuminates the Temple of Sulis Minerva East facade & Gorgon Pediment!
+    const sunDirY = 0.78 + Math.sin(sunArc * Math.PI) * 0.14;
+    const sunDirZ = 0.36; // Southward angle sends dramatic shafts through the Great Bath South clerestory windows!
     this.sunDir.set(sunDirX, sunDirY, sunDirZ).normalize();
 
-    this.tmpVecA.set(focusPos ? focusPos.x : 0, 0, focusPos ? focusPos.z : 2);
-    this.updateSunShadowFocus(this.tmpVecA);
+    this.tmpVecA.set(camX, 0, camZ);
+    this.updateSunShadowFocus(this.tmpVecA, isAerial);
 
     let sunStrength = 1.0;
     let duskFactor = 0.0;
     if (sunArc < 0.25) {
-      // Rich Golden Mediterranean Morning — blazing warm shafts against cool blue colonnade shadows!
-      this.sunLight.color.setRGB(1.0, 0.82, 0.52);
+      this.sunLight.color.setRGB(1.0, 0.84, 0.56);
       this.sunLight.intensity = 3.55;
-      this.hemiLight.color.setRGB(0.50, 0.68, 0.92);
-      this.hemiLight.intensity = 0.21;
+      this.hemiLight.color.setRGB(0.52, 0.70, 0.94);
+      this.hemiLight.intensity = 0.26;
       sunStrength = 0.96;
     } else if (sunArc < 0.72) {
-      // Radiant High Imperial Mediterranean Sun
-      this.sunLight.color.setRGB(1.0, 0.91, 0.72);
+      this.sunLight.color.setRGB(1.0, 0.92, 0.76);
       this.sunLight.intensity = 3.9;
-      this.hemiLight.color.setRGB(0.56, 0.74, 0.96);
-      this.hemiLight.intensity = 0.24;
+      this.hemiLight.color.setRGB(0.58, 0.76, 0.96);
+      this.hemiLight.intensity = 0.30;
       sunStrength = 1.08;
     } else {
-      // Crimson Roman Dusk — sun fades while glowing oil lamps & braziers dominate the chambers!
       const duskT = Math.min(1, (sunArc - 0.72) / 0.28);
       duskFactor = duskT;
       this.sunLight.color.setRGB(1.0, 0.56 - duskT * 0.22, 0.30 - duskT * 0.14);
       this.sunLight.intensity = 2.6 - duskT * 1.9;
       this.hemiLight.color.setRGB(0.32, 0.42, 0.68);
-      this.hemiLight.intensity = 0.18 - duskT * 0.08;
+      this.hemiLight.intensity = 0.20 - duskT * 0.09;
       sunStrength = 0.75 - duskT * 0.55;
     }
 
-    // 4. Push live linear-HDR GI, caustics & flickering firelight shader uniforms!
+    // 4. Push live linear-HDR Bath limestone GI, emerald caustics & flickering firelight shader uniforms!
     const lu = this.assets.lightingUniforms;
     lu.uTime.value = time;
     lu.uFurnaceHeat.value = furnaceHeat;
@@ -1773,18 +2109,30 @@ export class BathhouseWorld {
 
     this.flameMat.uniforms.uTime.value = time;
 
-    // 5. Upper-level atmospheric shaders & pools (skipped cleanly when underground!)
+    // 5. Upper-level atmospheric shaders, River Avon & all 6 thermal water bodies (skipped cleanly when underground!)
     if (this.upperGroup.visible) {
       this.skyDome.update(time, this.sunDir, sunArc);
       this.dustMotes.update(time, quality !== 'low');
 
       const sunColor = this.sunLight.color;
+      const skyZenith = this.skyDome.material.uniforms.uZenithColor.value;
+      const skyHorizon = this.skyDome.material.uniforms.uHorizonColor.value;
+
+      if (this.riverAvonMat && this.landscapeGroup.visible) {
+        this.riverAvonMat.uniforms.uTime.value = time;
+        this.riverAvonMat.uniforms.uSunDir.value.copy(this.sunDir);
+        this.riverAvonMat.uniforms.uSunColor.value.copy(sunColor);
+        this.riverAvonMat.uniforms.uSkyColor.value.copy(skyZenith);
+        this.riverAvonMat.uniforms.uHorizonColor.value.copy(skyHorizon);
+      }
+
       for (const pr of this.pools.values()) {
         pr.waterMat.uniforms.uTime.value = time;
         pr.waterMat.uniforms.uClarity.value = pr.state.clarity / 100;
         pr.waterMat.uniforms.uBlood.value = pr.state.bloodLevel / 100;
+        pr.waterMat.uniforms.uSunDir.value.copy(this.sunDir);
         pr.waterMat.uniforms.uSunColor.value.copy(sunColor);
-        pr.waterMat.uniforms.uSkyColor.value.copy(this.skyDome.material.uniforms.uZenithColor.value);
+        pr.waterMat.uniforms.uSkyColor.value.copy(skyZenith);
         if (pr.valveWheel && pr.state.valveOpen && !pr.state.valveBroken) {
           pr.valveWheel.rotation.z += dt * 0.45;
         }
@@ -1797,9 +2145,19 @@ export class BathhouseWorld {
         }
       }
 
-      // Align volumetric god-ray cylinders physically along the exact diagonal sunDir from every skylight!
-      const rayOp = quality === 'low' ? 0.0 : (phase === 'dusk' ? 0.022 : 0.044) * (quality === 'medium' ? 0.75 : 1.0);
-      this.tmpVecB.copy(this.sunDir).negate(); // points downward along light travel direction
+      // Sacred Spring live animated thermal surface & overflow rush
+      this.sacredSpringWaterMat.uniforms.uTime.value = time;
+      this.sacredSpringWaterMat.uniforms.uSunDir.value.copy(this.sunDir);
+      this.sacredSpringWaterMat.uniforms.uSunColor.value.copy(sunColor);
+      this.sacredSpringWaterMat.uniforms.uSkyColor.value.copy(skyZenith);
+      if (this.springOverflowJet) {
+        this.springOverflowJet.scale.x = 0.90 + Math.sin(time * 20) * 0.10;
+        this.springOverflowJet.scale.z = 0.90 + Math.cos(time * 18) * 0.10;
+      }
+
+      // Align volumetric god-ray cylinders physically along the exact diagonal sunDir from every clerestory/oculus!
+      const rayOp = quality === 'low' ? 0.0 : (phase === 'dusk' ? 0.02 : 0.042) * (quality === 'medium' ? 0.75 : 1.0);
+      this.tmpVecB.copy(this.sunDir).negate();
       for (const sh of this.godRayShafts) {
         sh.mesh.visible = rayOp > 0.005;
         if (!sh.mesh.visible) continue;
@@ -1811,8 +2169,23 @@ export class BathhouseWorld {
       }
 
       const qScale = quality === 'high' ? 1.0 : quality === 'medium' ? 0.65 : 0.35;
-      this.caldariumSteam.update(dt, this.climates.caldarium.steamDensity, time, qScale);
-      this.tepidariumSteam.update(dt, this.climates.tepidarium.steamDensity, time, qScale);
+      this.greatBathSteam.group.visible = isAerial || roomId === 'atrium' || roomId === 'frigidarium' || roomId === 'tepidarium';
+      this.sacredSpringSteam.group.visible = isAerial || roomId === 'sacred_spring' || roomId === 'temple_precinct' || roomId === 'atrium';
+      this.caldariumSteam.group.visible = roomId === 'caldarium' || roomId === 'frigidarium';
+      this.tepidariumSteam.group.visible = roomId === 'tepidarium' || roomId === 'atrium';
+
+      if (this.greatBathSteam.group.visible) {
+        this.greatBathSteam.update(dt, this.climates.atrium.steamDensity, time, qScale);
+      }
+      if (this.sacredSpringSteam.group.visible) {
+        this.sacredSpringSteam.update(dt, this.climates.sacred_spring.steamDensity, time, qScale);
+      }
+      if (this.caldariumSteam.group.visible) {
+        this.caldariumSteam.update(dt, this.climates.caldarium.steamDensity, time, qScale);
+      }
+      if (this.tepidariumSteam.group.visible) {
+        this.tepidariumSteam.update(dt, this.climates.tepidarium.steamDensity, time, qScale);
+      }
 
       for (const alc of this.oilAlcoves) {
         alc.poisonGlow.visible = alc.state.poisoned;
@@ -1822,26 +2195,25 @@ export class BathhouseWorld {
       }
     }
 
-    // 6. Subterranean shadow-casting furnace firelight & rising ember sparks (skipped cleanly when upstairs!)
+    // 6. Subterranean shadow-casting West Hypocaust furnace firelight & rising ember sparks
     const flicker = 0.84 + Math.sin(time * 14.3) * 0.09 + Math.cos(time * 24.7) * 0.07;
     this.assets.materials.emberGlow.emissiveIntensity = 0.8 + furnaceHeat * 4.6 * flicker;
 
     if (this.subGroup.visible) {
       this.furnaceLight.intensity = (6.0 + furnaceHeat * 34.0) * flicker;
-      // Subtle organic firelight dance so hypocaust pilae shadows breathe vividly on the brick floor!
       this.furnaceLight.position.set(
-        Math.sin(time * 9.2) * 0.08,
-        SUB_Y + 1.15 + Math.cos(time * 11.4) * 0.05,
-        -13.85 + Math.sin(time * 7.8) * 0.06
+        -32.15 + Math.sin(time * 7.8) * 0.06,
+        SUB_Y + 1.18 + Math.cos(time * 11.4) * 0.05,
+        Math.sin(time * 9.2) * 0.08
       );
 
       const posAttr = this.furnaceSparks.geometry.getAttribute('position') as THREE.BufferAttribute;
       for (let i = 0; i < this.sparkPhases.length; i++) {
         this.sparkPhases[i] = (this.sparkPhases[i] + dt * (0.35 + furnaceHeat * 0.85)) % 1.0;
         const p = this.sparkPhases[i];
-        this.sparkPositions[i * 3] = Math.sin(time * 2.1 + i * 3.7) * 0.42;
+        this.sparkPositions[i * 3] = -33.0 + Math.cos(time * 1.9 + i * 2.3) * 0.32 + p * 0.62;
         this.sparkPositions[i * 3 + 1] = SUB_Y + 0.55 + p * 1.65;
-        this.sparkPositions[i * 3 + 2] = -14.8 + Math.cos(time * 1.9 + i * 2.3) * 0.35 + p * 0.55;
+        this.sparkPositions[i * 3 + 2] = Math.sin(time * 2.1 + i * 3.7) * 0.42;
       }
       posAttr.needsUpdate = true;
       this.furnaceSparks.visible = furnaceHeat > 0.1;

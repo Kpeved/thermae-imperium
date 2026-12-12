@@ -1,5 +1,7 @@
 export type RoomId =
   | 'atrium'
+  | 'sacred_spring'
+  | 'temple_precinct'
   | 'frigidarium'
   | 'tepidarium'
   | 'caldarium'

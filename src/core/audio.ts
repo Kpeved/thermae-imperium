@@ -145,12 +145,27 @@ export class SoundEngine {
     const now = this.ctx.currentTime;
 
     const waterTarget =
-      room === 'atrium' ? 0.14 : room === 'frigidarium' ? 0.17 : room === 'tepidarium' ? 0.09 : room === 'caldarium' ? 0.08 : 0.02;
+      room === 'sacred_spring'
+        ? 0.22
+        : room === 'atrium'
+          ? 0.15
+          : room === 'frigidarium'
+            ? 0.17
+            : room === 'tepidarium'
+              ? 0.10
+              : room === 'caldarium'
+                ? 0.08
+                : room === 'temple_precinct'
+                  ? 0.04
+                  : 0.02;
     const furnaceTarget =
       (room === 'praefurnium' ? 0.36 : room === 'tunnel' ? 0.14 : room === 'caldarium' ? 0.11 : 0.015) *
       (0.25 + furnaceHeat * 0.95);
     const steamTarget =
-      (room === 'caldarium' ? 0.22 : room === 'tepidarium' ? 0.04 : 0.008) * Math.max(0.15, caldariumSteam);
+      room === 'sacred_spring'
+        ? 0.14
+        : (room === 'caldarium' ? 0.22 : room === 'atrium' ? 0.045 : room === 'tepidarium' ? 0.04 : 0.008) *
+          Math.max(0.15, caldariumSteam);
     const crowdTarget =
       room === 'praefurnium' || room === 'tunnel' ? 0.01 : Math.min(0.14, guestCount * 0.022);
     const tensionTarget = tension * 0.13;

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { AssetBank, CharModelName } from '../core/assets';
 import { SoundEngine } from '../core/audio';
 import { NpcRole, NpcState, RoomId, ServusOrder } from '../types';
-import { findWalkableFloor, getRoomAt, OIL_ALCOVES, POOLS, SUB_Y } from '../world/blueprint';
+import { findWalkableFloor, getRoomAt, isInsidePool2D, OIL_ALCOVES, POOLS, SUB_Y } from '../world/blueprint';
 import { BathhouseWorld } from '../world/bathhouse';
 import { PlayerController } from './player';
 
@@ -79,28 +79,45 @@ const MERCHANT_NAMES = [
   'Flavius Sabinus (Spice Importer)',
 ];
 
-// Graph nodes for clean door-aware multi-room navigation across the complex
-const NAV_NODES: Record<string, THREE.Vector3> = {
-  gate: new THREE.Vector3(0, 0, 10.2),
-  atrium_s: new THREE.Vector3(0, 0, 8.0),
-  atrium_w: new THREE.Vector3(-6.2, 0, 3.2),
-  atrium_e: new THREE.Vector3(6.2, 0, 2.2),
-  atrium_n: new THREE.Vector3(0, 0, -3.2),
-  arch_w: new THREE.Vector3(-9.0, 0, 0.0),
-  arch_e: new THREE.Vector3(9.0, 0, 0.0),
-  frig_c: new THREE.Vector3(-11.4, 0, 0.0),
-  frig_pool: new THREE.Vector3(-14.6, -0.95, 0.0),
-  tep_c: new THREE.Vector3(11.4, 0, 0.0),
-  tep_pool: new THREE.Vector3(15.0, -0.75, 0.0),
-  cald_door_s: new THREE.Vector3(0, 0, -4.2),
-  cald_door_n: new THREE.Vector3(0, 0, -5.8),
-  cald_c: new THREE.Vector3(0, 0, -10.5),
-  cald_pool_w: new THREE.Vector3(-3.6, -0.95, -11.6),
-  cald_pool_e: new THREE.Vector3(3.6, -0.95, -11.6),
-  staff_a_top: new THREE.Vector3(-8.2, 0, -4.4),
-  staff_a_bot: new THREE.Vector3(-8.2, SUB_Y, -11.6),
-  praef_c: new THREE.Vector3(0, SUB_Y, -11.5),
-  praef_furnace: new THREE.Vector3(0, SUB_Y, -13.3),
+// Graph nodes for clean door- & pool-aware multi-wing navigation across Aquae Sulis (Bath Roman Baths)
+export const NAV_NODES: Record<string, THREE.Vector3> = {
+  // Temple of Sulis Minerva Precinct & East Entrance Archway
+  gate: new THREE.Vector3(6.4, 0, -32.0),
+  precinct_se: new THREE.Vector3(6.4, 0, -25.4),
+  precinct_s: new THREE.Vector3(-6.8, 0, -25.2),
+  // Sacred Spring Viewing Gallery & NW Connector into Great Bath
+  spring_ne: new THREE.Vector3(-6.8, 0, -23.0),
+  spring_se: new THREE.Vector3(-6.8, 0, -13.6),
+  spring_sw: new THREE.Vector3(-12.0, 0, -13.6),
+  spring_corr: new THREE.Vector3(-12.0, 0, -10.4),
+  // Great Bath Basilica Hall Perimeter Schola
+  great_nw: new THREE.Vector3(-12.0, 0, -7.0),
+  great_n: new THREE.Vector3(0.0, 0, -7.0),
+  great_ne: new THREE.Vector3(12.0, 0, -7.0),
+  great_w: new THREE.Vector3(-12.0, 0, 0.0),
+  great_e: new THREE.Vector3(12.0, 0, 0.0),
+  great_sw: new THREE.Vector3(-12.0, 0, 7.0),
+  great_s: new THREE.Vector3(0.0, 0, 7.0),
+  // Circular Bath (Frigidarium) & West Caldarium Steam Door (at X = -24.4, Z = 0)
+  arch_w: new THREE.Vector3(-14.0, 0, 0.0),
+  frig_e: new THREE.Vector3(-15.0, 0, 0.0),
+  frig_ne: new THREE.Vector3(-15.2, 0, -4.3),
+  frig_nw: new THREE.Vector3(-23.2, 0, -4.3),
+  cald_door_e: new THREE.Vector3(-23.6, 0, 0.0),
+  cald_door_w: new THREE.Vector3(-25.2, 0, 0.0),
+  cald_c: new THREE.Vector3(-27.8, 0, 0.0),
+  // East Baths (Lucas Bath & Oil Alcoves)
+  arch_e: new THREE.Vector3(14.0, 0, 0.0),
+  tep_w: new THREE.Vector3(15.8, 0, 0.0),
+  tep_n: new THREE.Vector3(20.4, 0, -5.0),
+  tep_s: new THREE.Vector3(20.4, 0, 5.0),
+  tep_e: new THREE.Vector3(24.8, 0, 0.0),
+  // Subterranean Tunnel A (Great Bath SW Service Door -> West Hypocaust & Praefurnium)
+  staff_a_top: new THREE.Vector3(-12.8, 0, 8.3),
+  staff_a_turn: new THREE.Vector3(-12.8, 0, 10.7),
+  staff_a_bot: new THREE.Vector3(-25.8, SUB_Y, 10.7),
+  praef_s: new THREE.Vector3(-25.8, SUB_Y, 5.0),
+  praef_c: new THREE.Vector3(-28.5, SUB_Y, 0.0),
 };
 
 export class NpcManager {
@@ -214,12 +231,12 @@ export class NpcManager {
       actions,
       currentClip: '',
       position: new THREE.Vector3(x, y, z),
-      yaw: role === 'gaius' ? -Math.PI * 0.65 : Math.PI,
+      yaw: role === 'gaius' ? Math.PI : -Math.PI / 2,
       roomId: getRoomAt(x, y, z),
       state: role === 'gaius' ? 'idle' : role === 'servus' ? 'working' : role === 'guard' ? 'inspecting' : 'walking',
       stateTimer: 4 + Math.random() * 5,
       path: [],
-      moveSpeed: role === 'guard' ? 2.4 : role === 'servus' ? 2.6 : 1.95,
+      moveSpeed: role === 'guard' ? 2.55 : role === 'servus' ? 2.7 : 2.1,
       satisfaction: role === 'senator' ? 72 : role === 'merchant' ? 76 : 82,
       heatStress: 0,
       poisonTimer: 0,
@@ -266,21 +283,19 @@ export class NpcManager {
   }
 
   private assignGuestInitialPlan(npc: RomanNpc): void {
-    // Pay entry fee on arrival!
+    // Pay entry fee on arrival at the Aquae Sulis Temple Precinct Archway!
     const fee = npc.role === 'senator' ? 40 : npc.role === 'merchant' ? 24 : 12;
     npc.entryFeePaid = true;
     this.onGuestPaid?.(fee, 0, npc.name);
 
-    // Pick an available Apodyterium cubby so they leave lootable valuables inside!
+    // Pick an available Apodyterium cubby inside the Great Bath North-Central Exedra
     const freeCubby = this.world.cubbies.find((c) => !c.state.ownerNpcId && !c.state.hasLoot);
     if (freeCubby) {
       freeCubby.state.ownerNpcId = npc.id;
       npc.assignedCubbyId = freeCubby.state.id;
       npc.state = 'changing';
-      npc.path = [
-        NAV_NODES.atrium_s.clone(),
-        new THREE.Vector3(-6.8, 0, freeCubby.worldPos.z),
-      ];
+      const cubbySpot = new THREE.Vector3(freeCubby.worldPos.x, 0, -9.25);
+      npc.path = this.buildPathTo(npc.position, cubbySpot);
     } else {
       this.pickNextBathingActivity(npc);
     }
@@ -291,7 +306,8 @@ export class NpcManager {
     const caldDoor = this.world.doors.get('door_caldarium');
     const canEnterCaldarium = !(caldDoor && caldDoor.barred);
 
-    if (npc.wantsGrooming && !npc.groomed && roll < 0.42) {
+    // 1. Campanian Oil & Strigil Grooming in East Baths (Lucas Bath Wing)
+    if (npc.wantsGrooming && !npc.groomed && roll < 0.36) {
       const alc = OIL_ALCOVES[Math.floor(Math.random() * OIL_ALCOVES.length)];
       npc.targetAlcoveId = alc.id;
       npc.state = 'walking';
@@ -300,29 +316,49 @@ export class NpcManager {
       return;
     }
 
-    if (canEnterCaldarium && (npc.role === 'senator' || roll < 0.56)) {
-      const pool = Math.random() < 0.5 ? POOLS[3] : POOLS[4]; // Caldarium West or East
+    // 2. West Caldarium Hot Plunge (Senator Crassus strongly favors hot steam baths!)
+    if (canEnterCaldarium && (npc.role === 'senator' || roll < 0.62)) {
+      const pool = Math.random() < 0.5 ? POOLS[3] : POOLS[4];
       npc.targetPoolId = pool.id;
       npc.state = 'walking';
       const target = new THREE.Vector3(
-        (pool.minX + pool.maxX) * 0.5 + (Math.random() - 0.5) * 1.8,
+        (pool.minX + pool.maxX) * 0.5 + (Math.random() - 0.5) * 1.6,
         pool.floorY * 0.82,
-        (pool.minZ + pool.maxZ) * 0.5 + (Math.random() - 0.5) * 1.6
+        (pool.minZ + pool.maxZ) * 0.5 + (Math.random() - 0.5) * 1.4
       );
       npc.path = this.buildPathTo(npc.position, target);
       npc.stateTimer = 24 + Math.random() * 14;
       return;
     }
 
-    // Otherwise visit Frigidarium cold plunge or Tepidarium warm pool
-    const pool = Math.random() < 0.5 ? POOLS[1] : POOLS[2];
+    // 3. Great Bath Emerald Pool, Circular Cold Plunge, or East Lucas Bath!
+    const pickRoll = Math.random();
+    const pool = pickRoll < 0.42 ? POOLS[0] : pickRoll < 0.72 ? POOLS[1] : POOLS[2];
     npc.targetPoolId = pool.id;
     npc.state = 'walking';
-    const target = new THREE.Vector3(
-      (pool.minX + pool.maxX) * 0.5 + (Math.random() - 0.5) * 2.0,
-      pool.floorY * 0.82,
-      (pool.minZ + pool.maxZ) * 0.5 + (Math.random() - 0.5) * 1.5
-    );
+    let target: THREE.Vector3;
+    if (pool.circle) {
+      const ang = Math.random() * Math.PI * 2;
+      const rad = 0.6 + Math.random() * (pool.circle.radius - 1.4);
+      target = new THREE.Vector3(
+        pool.circle.cx + Math.cos(ang) * rad,
+        pool.floorY * 0.82,
+        pool.circle.cz + Math.sin(ang) * rad
+      );
+    } else if (pool.id === 'impluvium') {
+      // Sample cleanly inside the Great Bath emerald pool away from the NW fountain corner
+      target = new THREE.Vector3(
+        (Math.random() - 0.5) * 13.0,
+        pool.floorY * 0.85,
+        (Math.random() - 0.5) * 5.6
+      );
+    } else {
+      target = new THREE.Vector3(
+        (pool.minX + pool.maxX) * 0.5 + (Math.random() - 0.5) * 2.4,
+        pool.floorY * 0.82,
+        (pool.minZ + pool.maxZ) * 0.5 + (Math.random() - 0.5) * 3.0
+      );
+    }
     npc.path = this.buildPathTo(npc.position, target);
     npc.stateTimer = 22 + Math.random() * 14;
   }
@@ -331,11 +367,11 @@ export class NpcManager {
     npc.servusOrder = order;
     npc.state = 'working';
     const destMap: Record<ServusOrder, THREE.Vector3> = {
-      atrium: new THREE.Vector3(3.8, 0, 5.2),
-      tepidarium: new THREE.Vector3(12.2, 0, 1.5),
-      frigidarium: new THREE.Vector3(-12.2, 0, 1.2),
-      praefurnium: new THREE.Vector3(-2.6, SUB_Y, -12.6),
-      wait: new THREE.Vector3(6.8, 0, 8.6),
+      atrium: new THREE.Vector3(9.5, 0, 6.8),
+      tepidarium: new THREE.Vector3(16.2, 0, 2.2),
+      frigidarium: new THREE.Vector3(-15.5, 0, -2.5),
+      praefurnium: new THREE.Vector3(-29.5, SUB_Y, -1.5),
+      wait: new THREE.Vector3(8.5, 0, 7.2),
     };
     npc.path = this.buildPathTo(npc.position, destMap[order]);
   }
@@ -343,48 +379,140 @@ export class NpcManager {
   private assignGuardPatrol(npc: RomanNpc): void {
     npc.state = 'inspecting';
     npc.guardInspectPoints = [
-      new THREE.Vector3(0, 0, 7.2),
-      new THREE.Vector3(-5.8, 0, 4.5),
-      new THREE.Vector3(0, 0, -3.4),
-      new THREE.Vector3(14.0, 0, 0.0),
-      new THREE.Vector3(0, 0, -10.5),
-      new THREE.Vector3(-14.0, 0, 0.0),
-      new THREE.Vector3(0, SUB_Y, -11.5),
-      new THREE.Vector3(0, 0, 10.2),
+      NAV_NODES.spring_se.clone(),
+      NAV_NODES.great_n.clone(),
+      NAV_NODES.great_s.clone(),
+      NAV_NODES.tep_w.clone(),
+      NAV_NODES.frig_e.clone(),
+      NAV_NODES.cald_c.clone(),
+      NAV_NODES.praef_c.clone(),
+      NAV_NODES.gate.clone(),
     ];
     npc.path = this.buildPathTo(npc.position, npc.guardInspectPoints.shift()!);
   }
 
-  private buildPathTo(from: THREE.Vector3, to: THREE.Vector3): THREE.Vector3[] {
+  public buildPathTo(from: THREE.Vector3, to: THREE.Vector3): THREE.Vector3[] {
     const pts: THREE.Vector3[] = [];
     const fromRoom = getRoomAt(from.x, from.y, from.z);
     const toRoom = getRoomAt(to.x, to.y, to.z);
 
     if (fromRoom === toRoom) {
+      // Avoid cutting directly across the Circular Bath cold plunge or Lucas Bath pool
+      if (fromRoom === 'frigidarium' && Math.abs(from.x - to.x) > 4.5 && to.y > -0.3) {
+        pts.push(NAV_NODES.frig_ne.clone(), NAV_NODES.frig_nw.clone());
+      } else if (fromRoom === 'tepidarium' && Math.abs(from.x - to.x) > 4.5 && to.y > -0.3) {
+        pts.push(to.z < 0 ? NAV_NODES.tep_n.clone() : NAV_NODES.tep_s.clone());
+      } else if (fromRoom === 'atrium' && to.y > -0.3 && Math.hypot(from.x - to.x, from.z - to.z) > 10) {
+        pts.push(from.z < 0 ? NAV_NODES.great_n.clone() : NAV_NODES.great_s.clone());
+      }
       pts.push(to.clone());
       return pts;
     }
 
-    // Subterranean transitions use Tunnel A (Atrium NW stair) cleanly
-    if (fromRoom === 'praefurnium' || fromRoom === 'tunnel') {
-      pts.push(NAV_NODES.praef_c.clone(), NAV_NODES.staff_a_bot.clone(), NAV_NODES.staff_a_top.clone());
-    } else if (fromRoom === 'frigidarium') {
-      pts.push(NAV_NODES.frig_c.clone(), NAV_NODES.arch_w.clone());
-    } else if (fromRoom === 'tepidarium') {
-      pts.push(NAV_NODES.tep_c.clone(), NAV_NODES.arch_e.clone());
+    // 1. Route from starting room out to the Great Bath Basilica Hall ('atrium') central perimeter hub
+    if (fromRoom === 'temple_precinct') {
+      pts.push(
+        NAV_NODES.precinct_se.clone(),
+        NAV_NODES.precinct_s.clone(),
+        NAV_NODES.spring_ne.clone(),
+        NAV_NODES.spring_se.clone()
+      );
+      if (toRoom !== 'sacred_spring') {
+        pts.push(NAV_NODES.spring_sw.clone(), NAV_NODES.spring_corr.clone(), NAV_NODES.great_nw.clone());
+      }
+    } else if (fromRoom === 'sacred_spring') {
+      if (toRoom === 'temple_precinct') {
+        pts.push(NAV_NODES.spring_ne.clone(), NAV_NODES.precinct_s.clone(), NAV_NODES.precinct_se.clone());
+      } else {
+        pts.push(NAV_NODES.spring_sw.clone(), NAV_NODES.spring_corr.clone(), NAV_NODES.great_nw.clone());
+      }
+    } else if (fromRoom === 'praefurnium' || fromRoom === 'tunnel') {
+      pts.push(
+        NAV_NODES.praef_c.clone(),
+        NAV_NODES.praef_s.clone(),
+        NAV_NODES.staff_a_bot.clone(),
+        NAV_NODES.staff_a_turn.clone(),
+        NAV_NODES.staff_a_top.clone(),
+        NAV_NODES.great_sw.clone()
+      );
     } else if (fromRoom === 'caldarium') {
-      pts.push(NAV_NODES.cald_door_n.clone(), NAV_NODES.cald_door_s.clone());
+      pts.push(NAV_NODES.cald_c.clone(), NAV_NODES.cald_door_w.clone(), NAV_NODES.cald_door_e.clone());
+      if (toRoom !== 'frigidarium') {
+        pts.push(NAV_NODES.frig_nw.clone(), NAV_NODES.frig_ne.clone(), NAV_NODES.frig_e.clone(), NAV_NODES.arch_w.clone(), NAV_NODES.great_w.clone());
+      }
+    } else if (fromRoom === 'frigidarium') {
+      if (toRoom === 'caldarium') {
+        pts.push(NAV_NODES.frig_ne.clone(), NAV_NODES.frig_nw.clone(), NAV_NODES.cald_door_e.clone(), NAV_NODES.cald_door_w.clone());
+      } else {
+        if (from.x < -19.0) pts.push(NAV_NODES.frig_ne.clone());
+        pts.push(NAV_NODES.frig_e.clone(), NAV_NODES.arch_w.clone(), NAV_NODES.great_w.clone());
+      }
+    } else if (fromRoom === 'tepidarium') {
+      if (from.x > 21.5) pts.push(from.z < 0 ? NAV_NODES.tep_n.clone() : NAV_NODES.tep_s.clone());
+      pts.push(NAV_NODES.tep_w.clone(), NAV_NODES.arch_e.clone(), NAV_NODES.great_e.clone());
     }
 
-    // Route from Atrium hub to destination room
-    if (toRoom === 'frigidarium') {
-      pts.push(NAV_NODES.arch_w.clone(), NAV_NODES.frig_c.clone());
-    } else if (toRoom === 'tepidarium') {
-      pts.push(NAV_NODES.arch_e.clone(), NAV_NODES.tep_c.clone());
+    // Direct adjacent transitions already handled above!
+    if (
+      (fromRoom === 'temple_precinct' && toRoom === 'sacred_spring') ||
+      (fromRoom === 'sacred_spring' && toRoom === 'temple_precinct') ||
+      (fromRoom === 'caldarium' && toRoom === 'frigidarium') ||
+      (fromRoom === 'frigidarium' && toRoom === 'caldarium')
+    ) {
+      pts.push(to.clone());
+      return pts;
+    }
+
+    // 2. Route cleanly around the Great Bath schola to the destination wing!
+    const lastPt = pts.length > 0 ? pts[pts.length - 1] : from;
+    if (toRoom === 'temple_precinct') {
+      if (lastPt.z > 0) pts.push(NAV_NODES.great_w.clone());
+      pts.push(
+        NAV_NODES.great_nw.clone(),
+        NAV_NODES.spring_corr.clone(),
+        NAV_NODES.spring_sw.clone(),
+        NAV_NODES.spring_se.clone(),
+        NAV_NODES.spring_ne.clone(),
+        NAV_NODES.precinct_s.clone(),
+        NAV_NODES.precinct_se.clone()
+      );
+    } else if (toRoom === 'sacred_spring') {
+      if (lastPt.z > 0) pts.push(NAV_NODES.great_w.clone());
+      pts.push(NAV_NODES.great_nw.clone(), NAV_NODES.spring_corr.clone(), NAV_NODES.spring_sw.clone());
+    } else if (toRoom === 'frigidarium') {
+      if (lastPt.x > 6) pts.push(NAV_NODES.great_n.clone(), NAV_NODES.great_nw.clone());
+      pts.push(NAV_NODES.great_w.clone(), NAV_NODES.arch_w.clone(), NAV_NODES.frig_e.clone());
     } else if (toRoom === 'caldarium') {
-      pts.push(NAV_NODES.cald_door_s.clone(), NAV_NODES.cald_door_n.clone());
+      if (lastPt.x > 6) pts.push(NAV_NODES.great_n.clone(), NAV_NODES.great_nw.clone());
+      pts.push(
+        NAV_NODES.great_w.clone(),
+        NAV_NODES.arch_w.clone(),
+        NAV_NODES.frig_e.clone(),
+        NAV_NODES.frig_ne.clone(),
+        NAV_NODES.frig_nw.clone(),
+        NAV_NODES.cald_door_e.clone(),
+        NAV_NODES.cald_door_w.clone(),
+        NAV_NODES.cald_c.clone()
+      );
+    } else if (toRoom === 'tepidarium') {
+      if (lastPt.x < -6) pts.push(NAV_NODES.great_n.clone(), NAV_NODES.great_ne.clone());
+      pts.push(NAV_NODES.great_e.clone(), NAV_NODES.arch_e.clone(), NAV_NODES.tep_w.clone());
+      if (to.x > 22.0) {
+        pts.push(to.z < 0 ? NAV_NODES.tep_n.clone() : NAV_NODES.tep_s.clone());
+      }
     } else if (toRoom === 'praefurnium') {
-      pts.push(NAV_NODES.staff_a_top.clone(), NAV_NODES.staff_a_bot.clone(), NAV_NODES.praef_c.clone());
+      if (lastPt.x > 4) pts.push(NAV_NODES.great_s.clone());
+      pts.push(
+        NAV_NODES.great_sw.clone(),
+        NAV_NODES.staff_a_top.clone(),
+        NAV_NODES.staff_a_turn.clone(),
+        NAV_NODES.staff_a_bot.clone(),
+        NAV_NODES.praef_s.clone(),
+        NAV_NODES.praef_c.clone()
+      );
+    } else if (toRoom === 'atrium') {
+      if (to.z < -6.0 && lastPt.z > 0) pts.push(NAV_NODES.great_w.clone(), NAV_NODES.great_nw.clone(), NAV_NODES.great_n.clone());
+      else if (to.z < -6.0) pts.push(NAV_NODES.great_n.clone());
     }
 
     pts.push(to.clone());
@@ -398,15 +526,10 @@ export class NpcManager {
     npc.path = [];
     this.playClip(npc, 'dead_prone');
 
-    // Blood pool on marble for blade kills; crimson blood tint if killed in/near a pool!
+    // Blood pool on flagstone for blade kills; crimson blood tint if killed in/near a pool!
     if (cause === 'blade') {
       const pool = Array.from(this.world.pools.values()).find(
-        (p) =>
-          npc.position.x >= p.rect.minX &&
-          npc.position.x <= p.rect.maxX &&
-          npc.position.z >= p.rect.minZ &&
-          npc.position.z <= p.rect.maxZ &&
-          npc.position.y > -1.5
+        (p) => isInsidePool2D(p.rect, npc.position.x, npc.position.z) && npc.position.y > -1.6
       );
       if (pool) {
         pool.state.bloodLevel = Math.min(100, pool.state.bloodLevel + 65);
@@ -432,7 +555,7 @@ export class NpcManager {
 
   /**
    * Computes player stealth visibility factor (0..1) from an observer NPC,
-   * factoring in distance, vision cone, Caldarium thick steam occlusion, crouch, and walls!
+   * factoring in distance, vision cone, Caldarium thick steam occlusion, crouch, and Aquae Sulis stone walls!
    */
   public canNpcSeePoint(observer: RomanNpc, targetPos: THREE.Vector3, targetCrouching = false, subterfugeLevel = 1): number {
     if (observer.state === 'dead' || observer.state === 'dragged' || observer.state === 'incinerated' || observer.state === 'gone') {
@@ -444,16 +567,25 @@ export class NpcManager {
     const dx = targetPos.x - observer.position.x;
     const dz = targetPos.z - observer.position.z;
     const dist = Math.hypot(dx, dz);
-    if (dist > 14.5) return 0;
+    if (dist > 15.0) return 0;
 
-    // Room wall occlusion: NPCs cannot see through solid stone walls between separate rooms
+    // Room wall occlusion: NPCs cannot see through solid Bath stone walls between separate chambers
     const targetRoom = getRoomAt(targetPos.x, targetPos.y, targetPos.z);
     if (observer.roomId !== targetRoom) {
-      // Only Atrium <-> Frigidarium and Atrium <-> Tepidarium share open archways near Z ∈ [-1.6, 1.6]
-      const openArchPair =
-        (observer.roomId === 'atrium' && (targetRoom === 'frigidarium' || targetRoom === 'tepidarium')) ||
-        (targetRoom === 'atrium' && (observer.roomId === 'frigidarium' || observer.roomId === 'tepidarium'));
-      if (!openArchPair || Math.abs(observer.position.z) > 2.4 || Math.abs(targetPos.z) > 2.4) {
+      const pair = [observer.roomId, targetRoom];
+      const hasAtrium = pair.includes('atrium');
+      const openEastWest =
+        hasAtrium && (pair.includes('frigidarium') || pair.includes('tepidarium')) &&
+        Math.abs(observer.position.z) <= 2.4 && Math.abs(targetPos.z) <= 2.4;
+      const openSpringPortal =
+        hasAtrium && pair.includes('sacred_spring') &&
+        observer.position.x >= -13.8 && observer.position.x <= -10.2 &&
+        targetPos.x >= -13.8 && targetPos.x <= -10.2;
+      const openPrecinctPortico =
+        pair.includes('sacred_spring') && pair.includes('temple_precinct') &&
+        observer.position.z <= -21.5 && targetPos.z <= -21.5;
+
+      if (!openEastWest && !openSpringPortal && !openPrecinctPortico) {
         return 0;
       }
     }
@@ -582,13 +714,13 @@ export class NpcManager {
           npc.heatStress = Math.min(100, npc.heatStress + heatRate * dt);
           if (npc.heatStress > 25 && npc.state !== 'overheating' && npc.state !== 'fleeing') {
             npc.state = 'overheating';
-            // Try to escape out the Caldarium door — unless you BARRED it!
+            // Try to escape out the West Caldarium steam door — unless you BARRED it!
             const caldDoor = this.world.doors.get('door_caldarium');
             if (caldDoor && caldDoor.barred) {
-              npc.path = [NAV_NODES.cald_door_n.clone()];
+              npc.path = [NAV_NODES.cald_door_w.clone()];
               this.playClip(npc, 'sweat_cough');
             } else {
-              npc.path = this.buildPathTo(npc.position, NAV_NODES.atrium_n.clone());
+              npc.path = this.buildPathTo(npc.position, NAV_NODES.great_w.clone());
               this.playClip(npc, 'stagger');
             }
           }
@@ -597,7 +729,7 @@ export class NpcManager {
           }
           if (npc.heatStress >= 100) {
             this.killNpc(npc, 'overheat');
-            this.onToast?.(`${npc.name} collapsed from fatal heatstroke in the Caldarium!`, 'warn');
+            this.onToast?.(`${npc.name} collapsed from fatal heatstroke in the West Caldarium!`, 'warn');
             continue;
           }
         } else {
@@ -607,7 +739,7 @@ export class NpcManager {
         npc.heatStress = Math.max(0, npc.heatStress - dt * 14);
       }
 
-      // 3. Movement along waypoint path (respects barred Caldarium door!)
+      // 3. Movement along waypoint path (respects barred West Caldarium door at X = -24.4, Z = 0!)
       if (npc.path.length > 0) {
         const next = npc.path[0];
         const dx = next.x - npc.position.x;
@@ -622,13 +754,13 @@ export class NpcManager {
           const nx = npc.position.x + (dx / dist) * step;
           const nz = npc.position.z + (dz / dist) * step;
 
-          // Check barred Caldarium door — traps guests inside during overheat!!
+          // Check barred West Caldarium door (X = -24.4, Z = 0.0) — traps guests inside during overheat!!
           const caldDoor = this.world.doors.get('door_caldarium');
           const hittingBarredDoor =
             caldDoor &&
             caldDoor.barred &&
-            Math.abs(nx) < 1.2 &&
-            ((npc.position.z < -5.0 && nz >= -5.45) || (npc.position.z > -5.0 && nz <= -4.55));
+            Math.abs(nz) < 1.25 &&
+            ((npc.position.x < -24.4 && nx >= -24.85) || (npc.position.x > -24.4 && nx <= -23.95));
 
           if (hittingBarredDoor) {
             if (npc.role === 'guard') {

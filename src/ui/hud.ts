@@ -374,7 +374,7 @@ export class GameHud {
     }
 
     // Room climate bar
-    const roomLabel = roomId === 'tunnel' ? 'Hypocaust Service Tunnel' : ROOM_BOUNDS[roomId].label;
+    const roomLabel = roomId === 'tunnel' ? 'Roman Great Drain & Service Tunnel' : ROOM_BOUNDS[roomId].label;
     const climate = world.climates[roomId];
     this.elRoomName.textContent = roomLabel.toUpperCase();
     this.elRoomTemp.textContent = `${Math.round(climate.temperature)}°C`;
@@ -385,10 +385,14 @@ export class GameHud {
         roomPool.state.bloodLevel > 15
           ? `BLOODIED (${Math.round(roomPool.state.bloodLevel)}%)`
           : `Water ${Math.round(roomPool.state.clarity)}%`;
+    } else if (roomId === 'sacred_spring') {
+      this.elRoomClarity.textContent = 'Sacred Geothermal Source';
+    } else if (roomId === 'temple_precinct') {
+      this.elRoomClarity.textContent = 'Open Somerset Precinct';
     } else if (roomId === 'praefurnium') {
       this.elRoomClarity.textContent = `Fuel ${Math.round(sim.furnaceFuel)}%`;
     } else {
-      this.elRoomClarity.textContent = 'Service Passage';
+      this.elRoomClarity.textContent = 'Subterranean Culvert';
     }
 
     // Warnings (Lethally hot, bloody pool, cold furnace)
