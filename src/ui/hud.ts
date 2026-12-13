@@ -262,7 +262,7 @@ export class GameHud {
             <p><b>Target:</b> ${c.targetName} · <b>Method Bonus:</b> ${c.methodLabel}<br/>
             <b>Payout:</b> ${c.rewardDenarii} Denarii (+${c.bonusDenarii} bonus)</p>
           </div>`
-        : `<div class="ledger-item"><h3>No Wax Contract Active</h3><p>Check the subterranean Praefurnium table starting on Day II for secret Roman political commissions — or act freely on any patron in the baths.</p></div>`;
+        : `<div class="ledger-item"><h3>No Wax Contract Active</h3><p>Check the exterior SW Furnace Stoking Yard (S2) table starting on Day II for secret Roman political commissions — or act freely on any patron in the baths.</p></div>`;
 
       this.elLedgerBody.innerHTML = `
         ${contractHtml}
@@ -374,35 +374,35 @@ export class GameHud {
     }
 
     // Room climate bar
-    const roomLabel = roomId === 'tunnel' ? 'Roman Great Drain & Service Tunnel' : ROOM_BOUNDS[roomId].label;
+    const roomLabel = roomId === 'tunnel' ? 'North Great Drain Culvert (Z = -17.0m · -2.00m)' : ROOM_BOUNDS[roomId].label;
     const climate = world.climates[roomId] ?? { temperature: 20, steamDensity: 0 };
     this.elRoomName.textContent = roomLabel.toUpperCase();
     this.elRoomTemp.textContent = `${Math.round(climate.temperature)}°C`;
 
     const roomPool = Array.from(world.pools.values()).find((p) => p.state.roomId === roomId);
     if (roomId === 'south_gym') {
-      this.elRoomClarity.textContent = 'Outdoor Roman Palaestra & Latrines';
+      this.elRoomClarity.textContent = 'Outdoor Roman Palaestra & Sunken Latrines (-0.76m)';
     } else if (roomId === 'north_plaza') {
-      this.elRoomClarity.textContent = 'Civic Plaza, Tholos & Market';
+      this.elRoomClarity.textContent = 'NE Tholos Civic Plaza & East Street';
     } else if (roomId === 'east_womens') {
       this.elRoomClarity.textContent = roomPool
         ? roomPool.state.bloodLevel > 15
           ? `BLOODIED (${Math.round(roomPool.state.bloodLevel)}%)`
           : `Women's Heated Wing · Water ${Math.round(roomPool.state.clarity)}%`
-        : "Women's Heated Wing";
+        : "Women's Heated Wing (Rooms D -> E -> F)";
     } else if (roomPool) {
       this.elRoomClarity.textContent =
         roomPool.state.bloodLevel > 15
           ? `BLOODIED (${Math.round(roomPool.state.bloodLevel)}%)`
           : `Water ${Math.round(roomPool.state.clarity)}%`;
     } else if (roomId === 'sacred_spring') {
-      this.elRoomClarity.textContent = 'Sacred Geothermal Source';
+      this.elRoomClarity.textContent = '46°C Sacred Spring · 3 South Windows (W3) / Priest Door (P1)';
     } else if (roomId === 'temple_precinct') {
-      this.elRoomClarity.textContent = 'Open Somerset Precinct';
+      this.elRoomClarity.textContent = 'Sealed Temenos (+1.15m) · East Gate (T1)';
     } else if (roomId === 'praefurnium') {
-      this.elRoomClarity.textContent = `Fuel ${Math.round(sim.furnaceFuel)}%`;
+      this.elRoomClarity.textContent = `S1 NE / S2 SW Furnaces · Fuel ${Math.round(sim.furnaceFuel)}%`;
     } else {
-      this.elRoomClarity.textContent = 'Subterranean Culvert';
+      this.elRoomClarity.textContent = 'North Flank Overflow Culvert (Staff Only)';
     }
 
     // Warnings (Lethally hot, bloody pool, cold furnace)

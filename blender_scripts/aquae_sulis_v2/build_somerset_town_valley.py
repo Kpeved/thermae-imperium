@@ -98,12 +98,12 @@ RIVER_BED_Y = -4.60
 RIVER_HALF_WIDTH = 13.5
 
 # Exact rectangular terrain cutout hole (ZERO terrain vertices inside!)
-CUTOUT_X0, CUTOUT_X1 = -54.2, 36.8
-CUTOUT_Z0, CUTOUT_Z1 = -56.2, 22.8
+CUTOUT_X0, CUTOUT_X1 = -56.2, 44.8
+CUTOUT_Z0, CUTOUT_Z1 = -56.2, 29.2
 
 # Verification sub-box required by prompt
-VERIFY_X0, VERIFY_X1 = -54.0, 36.5
-VERIFY_Z0, VERIFY_Z1 = -56.0, 22.5
+VERIFY_X0, VERIFY_X1 = -56.0, 44.5
+VERIFY_Z0, VERIFY_Z1 = -56.0, 29.0
 
 # Sanctuary visual center used for Cotswold hill massifs
 SANCTUARY_CX, SANCTUARY_CZ = -9.0, -17.0
@@ -205,8 +205,8 @@ TOWN_WALL_POLY = [
 
 # Exclusion footprints recorded for bathhouse.ts foliage scatter (~600 instanced trees)
 EXCLUSION_RECTS = {
-    "sanctuary_cutout":      (-54.5,  37.0, -56.5,  23.0),
-    "ring_road_outer":       (-61.0,  43.5, -63.0,  29.5),
+    "sanctuary_cutout":      (-56.5,  45.0, -56.5,  29.5),
+    "ring_road_outer":       (-62.5,  46.2, -63.0,  33.2),
     "nw_theatre":            (-91.5, -56.5, -95.5, -60.5),
     "nw_domus":              (-49.0, -23.0, -100.0, -69.0),
     "nw_tabernae_cardo":     (-15.0,  -0.5, -99.0, -65.0),
@@ -933,8 +933,8 @@ def build_somerset_terrain(dst: bmesh.types.BMesh):
     z_anchors = [CUTOUT_Z0, CUTOUT_Z1, -108.0, -36.0, 82.0, 132.0, 148.0]
 
     # Fine resolution bands around the River Avon horseshoe bend & sanctuary rim
-    xs = _build_graded_axis_v2(x_anchors, dense_bands=[(104.0, 158.0), (-60.0, -48.0), (30.0, 44.0)])
-    zs = _build_graded_axis_v2(z_anchors, dense_bands=[(112.0, 170.0), (-62.0, -48.0), (16.0, 30.0)])
+    xs = _build_graded_axis_v2(x_anchors, dense_bands=[(104.0, 158.0), (-62.0, -50.0), (38.0, 50.0)])
+    zs = _build_graded_axis_v2(z_anchors, dense_bands=[(112.0, 170.0), (-62.0, -48.0), (22.0, 36.0)])
     nx, nz = len(xs), len(zs)
 
     bm = bmesh.new()
@@ -1346,55 +1346,40 @@ def _add_flat_roman_street(dst, x0, x1, z0, z1, axis: str, sidewalks=True, y_top
 
 
 def build_roman_street_network(dst: bmesh.types.BMesh):
-    # 0. Exterior Precinct Flagstone Gasket & Notch Aprons (Y = -0.09, strictly outside all rooms/pools/hypocausts!)
-    #    Matched against measured sibling v2 GLB bounding boxes -> ZERO horizon cracks, ZERO Z-fighting!
-    add_tj_box(dst, -13.6,  36.8, -0.34, -0.09, -56.2, -52.0, MAT_FLAGSTONE)  # North of NE Plaza
-    add_tj_box(dst,  28.0,  36.8, -0.34, -0.09, -52.0, -13.2, MAT_FLAGSTONE)  # East of NE Plaza, North of East Baths
-    add_tj_box(dst, -54.2, -44.0, -0.34, -0.09, -24.2,  22.8, MAT_FLAGSTONE)  # West of West Baths
-    add_tj_box(dst, -44.0, -25.1, -0.34, -0.09,  14.8,  22.8, MAT_FLAGSTONE)  # South of West Baths / Hypocaust
-    add_tj_box(dst, -44.0, -35.3, -0.34, -0.09,  12.2,  14.8, MAT_FLAGSTONE)  # SW outer corner West of SW Hypocaust stair
-    add_tj_box(dst, -32.1, -25.1, -0.34, -0.09,  12.3,  14.8, MAT_FLAGSTONE)  # SW outer corner South of Circular Laconicum
-    add_tj_box(dst, -44.0, -39.6, -0.34, -0.09,   4.2,  12.2, MAT_FLAGSTONE)  # West notch beside West Caldarium
-    add_tj_box(dst, -44.0, -32.6, -0.34, -0.09, -11.6,  -4.2, MAT_FLAGSTONE)  # NW notch North of Far-West Bath
-    add_tj_box(dst, -44.0, -26.0, -0.34, -0.09, -24.2, -11.6, MAT_FLAGSTONE)  # Between Temple & West Baths
-    add_tj_box(dst, -25.1,  28.5, -0.34, -0.09,  20.9,  22.8, MAT_FLAGSTONE)  # South of South Gym
-    #    Cutout perimeter retaining kerb right outside the cutout edge (zero horizon cracks on all 4 sides!)
+    # 0. Cutout perimeter retaining kerb strictly OUTSIDE the expanded v3 sanctuary cutout
+    #    (X[-56.2..+44.8], Z[-56.2..+29.2]) -> ZERO polygons inside v3 floors, furnaces, or Great Drain!
     add_tj_box(dst, CUTOUT_X0 - 0.55, CUTOUT_X0, -0.45, -0.05, CUTOUT_Z0 - 0.55, CUTOUT_Z1 + 0.55, MAT_WEATHERED)
     add_tj_box(dst, CUTOUT_X1, CUTOUT_X1 + 0.55, -0.45, -0.05, CUTOUT_Z0 - 0.55, CUTOUT_Z1 + 0.55, MAT_WEATHERED)
     add_tj_box(dst, CUTOUT_X0, CUTOUT_X1, -0.45, -0.05, CUTOUT_Z0 - 0.55, CUTOUT_Z0, MAT_WEATHERED)
     add_tj_box(dst, CUTOUT_X0, CUTOUT_X1, -0.45, -0.05, CUTOUT_Z1, CUTOUT_Z1 + 0.55, MAT_WEATHERED)
 
-    # 1. Perimeter Cobbled Sanctuary Ring Road (Y = -0.025, framing all 4 flanks of the Aquae Sulis complex!)
-    add_tj_box(dst, -60.2,  42.8, -0.26, -0.025, -62.2, -56.4, MAT_COBBLE)
-    add_tj_box(dst, -60.2,  42.8, -0.26, -0.025,  23.0,  28.8, MAT_COBBLE)
-    add_tj_box(dst, -60.2, -54.4, -0.26, -0.025, -56.4,  23.0, MAT_COBBLE)
-    add_tj_box(dst,  37.0,  42.8, -0.26, -0.025, -56.4,  23.0, MAT_COBBLE)
-    # Outer ring road curbs (broken cleanly at the 4 cardinal street junctions)
-    for (x0, x1) in [(-60.6, 2.4), (9.6, 43.2)]:
+    # 1. Perimeter Cobbled Sanctuary Ring Road (Y = -0.025, strictly outside v3 cutout & town buildings!)
+    add_tj_box(dst, -61.8,  45.8, -0.26, -0.025, -62.2, -56.4, MAT_COBBLE)  # North Ring Road
+    add_tj_box(dst, -61.8,  45.8, -0.26, -0.025,  29.4,  32.8, MAT_COBBLE)  # South Ring Road apron
+    add_tj_box(dst, -61.8, -56.4, -0.26, -0.025, -56.4,  29.4, MAT_COBBLE)  # West Ring Road
+    add_tj_box(dst,  44.95, 45.85, -0.26, -0.025, -56.4,  29.4, MAT_COBBLE) # East Verge (outside v3 East Street)
+    # Outer ring road curbs (broken cleanly at the 4 cardinal street junctions & town building fronts)
+    for (x0, x1) in [(-62.2, 2.4), (9.6, 45.8)]:
         add_tj_box(dst, x0, x1, -0.26, 0.08, -62.6, -62.2, MAT_WEATHERED)
-    for (x0, x1) in [(-60.6, -11.2), (-4.8, 43.2)]:
-        add_tj_box(dst, x0, x1, -0.26, 0.08,  28.8,  29.2, MAT_WEATHERED)
-    for (z0, z1) in [(-62.6, -21.2), (-14.8, 29.2)]:
-        add_tj_box(dst, -60.6, -60.2, -0.26, 0.08, z0, z1, MAT_WEATHERED)
-    for (z0, z1) in [(-62.6, -39.6), (-32.4, 29.2)]:
-        add_tj_box(dst,  42.8,  43.2, -0.26, 0.08, z0, z1, MAT_WEATHERED)
+    for (x0, x1) in [(-62.2, -11.2), (-4.8, 41.8)]:
+        add_tj_box(dst, x0, x1, -0.26, 0.08,  32.8,  33.1, MAT_WEATHERED)
+    for (z0, z1) in [(-62.6, -21.2), (-14.8, 33.1)]:
+        add_tj_box(dst, -62.2, -61.8, -0.26, 0.08, z0, z1, MAT_WEATHERED)
+    add_tj_box(dst, 45.85, 46.15, -0.26, 0.08, -15.0, 29.4, MAT_WEATHERED)
 
-    # 2. East-West Decumanus / Fosse Way Approach (X = +28.0..+116.2, Z = -36.0)
-    _add_flat_roman_street(dst, 28.0, 37.0, -39.1, -32.9, "x", sidewalks=False, y_top=-0.015)
-    _add_flat_roman_street(dst, 42.8, 99.0, -39.2, -32.8, "x", sidewalks=True, y_top=-0.015)
+    # 2. East-West Decumanus / Fosse Way Approach (X = +44.95..+116.2, Z = -36.0)
+    _add_flat_roman_street(dst, 44.95, 46.0, -39.2, -32.8, "x", sidewalks=False, y_top=-0.015)
+    _add_flat_roman_street(dst, 46.0, 99.0, -39.2, -32.8, "x", sidewalks=True, y_top=-0.015)
     _add_flat_roman_street(dst, 99.0, 116.2, -39.2, -32.8, "x", sidewalks=False, y_top=-0.015)
 
-    # 3. North-South Cardo (X = +6.0, Z = -52.0..-108.0) -> North Town Gate -> Walcot!
-    #    Ceremonial 1-step transition down to Lower North Plaza (Y = -0.18 at Z = -52.0)
-    add_tj_box(dst, 3.0, 9.0, -0.28, -0.10, -52.6, -52.0, MAT_WEATHERED)
-    _add_flat_roman_street(dst, 3.0, 9.0, -56.4, -52.6, "z", sidewalks=False, y_top=-0.015)
+    # 3. North-South Cardo (X = +6.0, Z = -62.2..-109.0) -> North Town Gate -> Walcot!
     _add_flat_roman_street(dst, 2.9, 9.1, -109.0, -62.2, "z", sidewalks=True, y_top=-0.015)
 
-    # 4. South Road (X = -8.0, Z = +28.8..+83.0 intra-mural; draped beyond South Gate!)
-    _add_flat_roman_street(dst, -10.8, -5.2, 28.8, 83.0, "z", sidewalks=True, y_top=-0.015)
+    # 4. South Road (X = -8.0, Z = +32.8..+83.0 intra-mural; draped beyond South Gate!)
+    _add_flat_roman_street(dst, -10.8, -5.2, 32.8, 83.0, "z", sidewalks=True, y_top=-0.015)
 
-    # 5. West Road (Z = -18.0, X = -60.2..-105.0) -> West Town Gate -> Mendip Hills
-    _add_flat_roman_street(dst, -105.0, -60.2, -20.8, -15.2, "x", sidewalks=True, y_top=-0.015)
+    # 5. West Road (Z = -18.0, X = -61.8..-105.0) -> West Town Gate -> Mendip Hills
+    _add_flat_roman_street(dst, -105.0, -61.8, -20.8, -15.2, "x", sidewalks=True, y_top=-0.015)
 
     # 6. Riverside Wharf Spur Road (outside East Town Wall: X = +108.8, Z = -32.8..-6.5)
     _add_flat_roman_street(dst, 106.8, 111.0, -32.8, -8.5, "z", sidewalks=False, y_top=-0.025)
@@ -2293,11 +2278,19 @@ def verify_exported_mesh(mesh):
         if VERIFY_X0 <= tx <= VERIFY_X1 and VERIFY_Z0 <= tz <= VERIFY_Z1:
             inside_count += 1
 
+    any_inside = 0
+    for v in mesh.vertices:
+        tx, tz = v.co.x, -v.co.y
+        if VERIFY_X0 <= tx <= VERIFY_X1 and VERIFY_Z0 <= tz <= VERIFY_Z1:
+            any_inside += 1
+
     mesh.calc_loop_triangles()
     tris = len(mesh.loop_triangles)
     print(f"[VERIFY] Terrain verts inside sanctuary cutout ({VERIFY_X0}..{VERIFY_X1}, {VERIFY_Z0}..{VERIFY_Z1}): {inside_count}")
+    print(f"[VERIFY] All mesh verts (terrain+roads+buildings) inside cutout: {any_inside}")
     print(f"[VERIFY] Total triangles: {tris} (limit < 50000)")
     assert inside_count == 0, f"FAILED: Found {inside_count} terrain vertices inside sanctuary cutout!"
+    assert any_inside == 0, f"FAILED: Found {any_inside} town/road vertices inside sanctuary cutout!"
     assert tris < 50000, f"FAILED: Triangle count {tris} exceeds 50000!"
     return tris, inside_count
 

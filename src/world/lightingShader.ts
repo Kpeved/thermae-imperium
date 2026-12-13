@@ -65,7 +65,7 @@ export function applyRomanArchitecturalLighting(
   const sssFlag = enableFoliageSSS ? 1 : 0;
 
   mat.customProgramCacheKey = () =>
-    `aquae_sulis_hdr_gi_v2_${wetFlag}_${causticsFlag}_${subFlag}_${charFlag}_${skinFlag}_${terrainFlag}_${foliageFlag}_${windFlag}_${sssFlag}`;
+    `aquae_sulis_hdr_gi_v3_${wetFlag}_${causticsFlag}_${subFlag}_${charFlag}_${skinFlag}_${terrainFlag}_${foliageFlag}_${windFlag}_${sssFlag}`;
 
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = shared.uTime;
@@ -181,24 +181,26 @@ export function applyRomanArchitecturalLighting(
           return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);
         }
 
-        // Exact signed distance to all 7 Aquae Sulis v2 thermal water basins + Sacred Spring reservoir!
+        // Exact signed distance to all Aquae Sulis v3 1:1 thermal water basins + Sacred Spring reservoir!
         float romanNearestPoolDist(vec2 xz) {
-          // 1. The Great Bath (20m x 10m Mendip lead pool)
-          float d = romanBoxDist(xz, vec2(-10.0, -5.0), vec2(10.0, 5.0));
-          // 2. The Circular Bath (Frigidarium cold plunge, R = 3.45m centered at -19.3, -1.4)
-          d = min(d, length(xz - vec2(-19.3, -1.4)) - 3.45);
+          // 1. The Great Bath (23.6m x 10.8m Mendip lead pool)
+          float d = romanBoxDist(xz, vec2(-11.8, -5.4), vec2(11.8, 5.4));
+          // 2. The Circular Bath (Frigidarium cold plunge, R = 4.25m centered at -22.45, 0.0)
+          d = min(d, length(xz - vec2(-22.45, 0.0)) - 4.25);
           // 3. The Lucas Bath (Women's East Wing warm rectangular pool)
-          d = min(d, romanBoxDist(xz, vec2(16.8, -5.2), vec2(21.8, 5.2)));
+          d = min(d, romanBoxDist(xz, vec2(19.6, -5.5), vec2(25.1, 5.5)));
           // 4. Men's Oblong Hot Immersion Bath (West Suite)
-          d = min(d, romanBoxDist(xz, vec2(-31.2, -6.8), vec2(-25.8, -2.8)));
-          // 5. Men's Far-West Warm Plunge Bath (West Suite)
-          d = min(d, romanBoxDist(xz, vec2(-42.0, -2.8), vec2(-38.0, 2.8)));
-          // 6. Women's Lucas North Domed Plunge (R = 2.35m centered at 19.3, -9.0)
-          d = min(d, length(xz - vec2(19.3, -9.0)) - 2.35);
-          // 7. Women's East Caldarium Hot Plunge (R = 1.75m centered at 27.0, -8.6)
-          d = min(d, length(xz - vec2(27.0, -8.6)) - 1.75);
-          // 8. The Sacred Spring (King's Spring geothermal reservoir)
-          d = min(d, romanBoxDist(xz, vec2(-24.0, -22.4), vec2(-15.2, -13.8)));
+          d = min(d, romanBoxDist(xz, vec2(-36.5, -5.0), vec2(-29.6, -1.2)));
+          // 5. Men's Far-West Rectangular Bath (West Suite)
+          d = min(d, romanBoxDist(xz, vec2(-50.8, -3.1), vec2(-46.1, 5.6)));
+          // 6. Women's Lucas North & South Domed Plunges (R = 2.95m centered at 22.35, +/-10.5)
+          d = min(d, length(xz - vec2(22.35, -10.5)) - 2.95);
+          d = min(d, length(xz - vec2(22.35,  10.5)) - 2.95);
+          // 7. Women's East Caldarium Twin NE Hot Plunges (R = 1.95m centered at 30.2 & 38.4, -9.8)
+          d = min(d, length(xz - vec2(30.2, -9.8)) - 1.95);
+          d = min(d, length(xz - vec2(38.4, -9.8)) - 1.95);
+          // 8. The Sacred Spring (King's Spring irregular octagonal geothermal reservoir)
+          d = min(d, romanBoxDist(xz, vec2(-31.0, -23.2), vec2(-14.2, -11.4)));
           return d;
         }
 
@@ -297,7 +299,7 @@ export function applyRomanArchitecturalLighting(
         ${
           opts.wetFloor
             ? /* glsl */ `
-          if (vRomanWorldPos.y > -1.75 && vRomanWorldPos.y < 0.25) {
+          if (vRomanWorldPos.y > -1.75 && vRomanWorldPos.y < 0.90) {
             float pd = romanNearestPoolDist(vRomanWorldPos.xz);
             float wetZone = 1.0 - smoothstep(-0.25, 2.65, pd);
             float puddleNoise = romanNoise2(vRomanWorldPos.xz * 0.95) * 0.65
@@ -323,6 +325,7 @@ export function applyRomanArchitecturalLighting(
         `
       )
       // Enhanced physically-based architectural crevice & contact AO on indirect light only!
+      // Stage 1 Cutaway Mode: open-top architectural preview — keep interiors bright & crisp without closed-ceiling crush!
       .replace(
         '#include <aomap_fragment>',
         /* glsl */ `
@@ -336,46 +339,34 @@ export function applyRomanArchitecturalLighting(
             float rCamDistAo = length(cameraPosition - rWpAo);
             float rAo = 1.0;
 
-            // Only apply Bathhouse floor/vault contact AO within the Aquae Sulis v2 sanctuary footprint
-            bool rInSanctuary = (rWpAo.x > -56.0 && rWpAo.x < 39.0 && rWpAo.z > -58.0 && rWpAo.z < 25.0);
-            if (rWpAo.y > -1.75) {
-              float downShade = mix(0.68, 1.0, smoothstep(-0.88, 0.38, rWnAo.y));
-              if (rInSanctuary) {
-                float floorEdge = smoothstep(0.0, 0.62, abs(rWpAo.y));
-                // Keep all open-air precincts crisp without artificial ceiling darkening:
-                // - temple_precinct (z < -24.2)
-                // - north_plaza (x > -13.6 && z < -11.9)
-                // - sunlit south_gym (x > -14.0 && x < 25.0 && z > 11.4)
-                float openTemple = 1.0 - smoothstep(-24.8, -23.4, rWpAo.z);
-                float openNorthPlaza = smoothstep(-14.2, -13.0, rWpAo.x) * (1.0 - smoothstep(-12.5, -11.3, rWpAo.z));
-                float openSouthGym = smoothstep(-14.6, -13.4, rWpAo.x)
-                  * (1.0 - smoothstep(24.4, 25.6, rWpAo.x))
-                  * smoothstep(10.8, 12.0, rWpAo.z);
-                float indoorFactor = 1.0 - max(openTemple, max(openNorthPlaza, openSouthGym));
-                float soffitContact = 1.0 - 0.14 * exp(-pow((rWpAo.y - 6.6) * 1.1, 2.0)) * indoorFactor;
-                rAo = mix(1.0, mix(0.64, 1.0, floorEdge) * downShade * soffitContact, 0.46 + 0.54 * indoorFactor);
+            bool rInSanctuary = (rWpAo.x > -57.0 && rWpAo.x < 46.0 && rWpAo.z > -57.0 && rWpAo.z < 30.0);
+            float downShade = mix(0.82, 1.0, smoothstep(-0.85, 0.40, rWnAo.y));
+            if (rInSanctuary) {
+              if (rWpAo.y < -1.60) {
+                // Gentle open-top North Great Drain culvert trench grounding without crushing to black
+                float drainDepth = smoothstep(-2.15, -0.75, rWpAo.y);
+                rAo = mix(0.74, 1.0, drainDepth) * downShade;
               } else {
-                rAo = mix(0.84, 1.0, downShade);
+                // Crisp open-top Stage 1 cutaway ambient grounding
+                rAo = mix(0.88, 1.0, downShade);
               }
             } else {
-              float subFloorAo = smoothstep(-4.02, -3.38, rWpAo.y);
-              float subCeilAo = smoothstep(-1.32, -1.98, rWpAo.y);
-              rAo = mix(0.40, 1.0, subFloorAo) * mix(0.46, 1.0, subCeilAo);
+              rAo = mix(0.86, 1.0, downShade);
             }
 
-            // Sculpted relief crevice AO (enhances flutes, coffers, Gorgon pediment, dentils & mortar joints!)
+            // Sculpted relief crevice AO (enhances flutes, coffers, steps, mosaics & mortar joints!)
             float rReliefTilt = clamp(1.0 - max(dot(normal, nonPerturbedNormal), 0.0), 0.0, 1.0);
-            float rReliefFade = smoothstep(48.0, 4.0, rCamDistAo);
-            float rReliefAo = 1.0 - rReliefTilt * 0.42 * rReliefFade;
+            float rReliefFade = smoothstep(54.0, 4.0, rCamDistAo);
+            float rReliefAo = 1.0 - rReliefTilt * 0.34 * rReliefFade;
 
             // Fine geometric curvature crevice darkening (fluted columns & carved moldings)
             vec3 rAoDx = dFdx(rWnAo);
             vec3 rAoDy = dFdy(rWnAo);
-            float rCurv = clamp((dot(rAoDx, rAoDx) + dot(rAoDy, rAoDy)) * 0.32, 0.0, 0.16) * rReliefFade;
-            float rTotalAo = clamp(rAo * rReliefAo * (1.0 - rCurv), 0.34, 1.0);
+            float rCurv = clamp((dot(rAoDx, rAoDx) + dot(rAoDy, rAoDy)) * 0.26, 0.0, 0.14) * rReliefFade;
+            float rTotalAo = clamp(rAo * rReliefAo * (1.0 - rCurv), 0.58, 1.0);
 
             reflectedLight.indirectDiffuse *= rTotalAo;
-            reflectedLight.indirectSpecular *= mix(1.0, rTotalAo, 0.72);
+            reflectedLight.indirectSpecular *= mix(1.0, rTotalAo, 0.65);
           }
         `
             : ''
@@ -418,144 +409,124 @@ export function applyRomanArchitecturalLighting(
           vec3 fireDiff = vec3(0.0);
           vec3 fireSpec = vec3(0.0);
 
-          bool rNearBathhouse = (wp.x > -56.0 && wp.x < 39.0 && wp.z > -58.0 && wp.z < 25.0);
+          bool rNearBathhouse = (wp.x > -57.0 && wp.x < 46.0 && wp.z > -57.0 && wp.z < 30.0);
 
-          if (wp.y > -1.75) {
-            if (rNearBathhouse) {
-              // 1. Refined Room-Specific Bath Honey-Limestone & Geothermal Emerald Radiosity GI!
-              float upBounceMask = clamp(0.64 - wn.y * 0.46, 0.14, 1.0);
-              float greatBathGlow  = 1.0 - smoothstep(4.5, 14.5, length((wp.xz - vec2(  0.0,   0.0)) * vec2(0.62, 1.05)));
-              float springGlow     = 1.0 - smoothstep(3.0,  8.8, length( wp.xz - vec2(-19.6, -18.1)));
-              float circularGlow   = 1.0 - smoothstep(2.8,  7.6, length( wp.xz - vec2(-19.3,  -1.4)));
-              float lucasGlow      = 1.0 - smoothstep(3.0,  8.8, length((wp.xz - vec2( 19.3,   0.0)) * vec2(1.05, 0.72)));
-              float womensEastGlow = 1.0 - smoothstep(3.0,  9.4, length((wp.xz - vec2( 30.5,   1.0)) * vec2(1.0,  0.72)));
-              float mensCaldGlow   = 1.0 - smoothstep(3.2,  9.8, length( wp.xz - vec2(-33.5,   4.5)));
+          if (rNearBathhouse) {
+            // 1. Refined Room-Specific Bath Honey-Limestone & Geothermal Emerald Radiosity GI!
+            float upBounceMask = clamp(0.64 - wn.y * 0.46, 0.14, 1.0);
+            float greatBathGlow  = 1.0 - smoothstep(5.2, 16.5, length((wp.xz - vec2(  0.0,   0.0)) * vec2(0.56, 0.98)));
+            float springGlow     = 1.0 - smoothstep(3.5, 11.0, length( wp.xz - vec2(-22.8, -17.4)));
+            float circularGlow   = 1.0 - smoothstep(3.2,  8.6, length( wp.xz - vec2(-22.45,  0.0)));
+            float lucasGlow      = 1.0 - smoothstep(3.2,  9.6, length((wp.xz - vec2( 22.35,  0.0)) * vec2(1.05, 0.68)));
+            float womensEastGlow = 1.0 - smoothstep(3.2, 10.2, length((wp.xz - vec2( 34.3,   1.0)) * vec2(0.95, 0.68)));
+            float mensCaldGlow   = 1.0 - smoothstep(3.4, 11.2, length( wp.xz - vec2(-36.5,   5.5)));
 
-              vec3 giBounce = vec3(0.0);
-              giBounce += vec3(0.42, 0.76, 0.56) * greatBathGlow * 0.22;  // Emerald-jade bounce on Great Bath piers & vault!
-              giBounce += vec3(0.28, 0.72, 0.62) * springGlow * 0.24;     // Steaming 46°C Sacred Spring turquoise bounce
-              giBounce += vec3(0.34, 0.82, 0.86) * circularGlow * 0.23;   // Cool pale aquamarine Circular Bath bounce!
-              giBounce += vec3(0.68, 0.80, 0.56) * lucasGlow * 0.19;      // Warm sunlit mineral-jade Lucas Bath bounce
-              giBounce += vec3(0.94, 0.70, 0.42) * womensEastGlow * 0.19; // Warm Bath stone & Hippocamp suite bounce
-              giBounce += vec3(0.90, 0.56, 0.34) * mensCaldGlow * 0.20;   // Warm red opus signinum Men's Caldarium steam glow
-              // Preserve crisp contrast without washing out already-bright stone reliefs
-              float rReliefGiMask = mix(0.76, 1.0, max(dot(normal, nonPerturbedNormal), 0.0));
-              outgoingLight += diffuseColor.rgb * giBounce * upBounceMask * rReliefGiMask * max(0.26, uSunStrength);
+            vec3 giBounce = vec3(0.0);
+            giBounce += vec3(0.42, 0.76, 0.56) * greatBathGlow * 0.22;  // Emerald-jade bounce on Great Bath piers!
+            giBounce += vec3(0.28, 0.72, 0.62) * springGlow * 0.24;     // Steaming 46C Sacred Spring turquoise bounce
+            giBounce += vec3(0.34, 0.82, 0.86) * circularGlow * 0.23;   // Cool pale aquamarine Circular Bath bounce!
+            giBounce += vec3(0.68, 0.80, 0.56) * lucasGlow * 0.19;      // Warm sunlit mineral-jade Lucas Bath bounce
+            giBounce += vec3(0.94, 0.70, 0.42) * womensEastGlow * 0.19; // Warm Bath stone & Hippocamp suite bounce
+            giBounce += vec3(0.90, 0.56, 0.34) * mensCaldGlow * 0.20;   // Warm red opus signinum Men's Caldarium glow
+            float rReliefGiMask = mix(0.78, 1.0, max(dot(normal, nonPerturbedNormal), 0.0));
+            outgoingLight += diffuseColor.rgb * giBounce * upBounceMask * rReliefGiMask * max(0.32, uSunStrength);
 
-              // 2. REFINED LIVE ANIMATED WATER CAUSTICS BOUNCING UP ONTO BATH PIERS, ARCHES, VAULTS & STATUES!
-              ${
-                receiveCaustics
-                  ? /* glsl */ `
-              bool rIsExteriorCausticZone =
-                (wp.z < -11.35 && wp.x > -13.6) ||
-                (wp.x > 14.0 && wp.z < -9.2 && wn.z < -0.25) ||
-                (wp.z > 11.65 && wp.x > -14.2 && wp.x < 25.0) ||
-                (wp.z < -24.0);
-              if (wp.y > -1.65 && wp.y < 11.5 && !rIsExteriorCausticZone) {
-                float pDist = romanNearestPoolDist(wp.xz);
-                float nearPool = 1.0 - smoothstep(-0.5, 5.2, pDist);
-                float heightFade = smoothstep(-1.55, 0.18, wp.y) * smoothstep(10.6, 1.0, wp.y);
-                float upReceive = clamp(0.46 - wn.y * 0.64 + (abs(wn.x) + abs(wn.z)) * 0.28, 0.0, 1.0);
-                float underwaterBoost = wp.y < -0.08 ? 1.42 : 1.0;
-                float mask = nearPool * (wp.y < -0.08 ? 1.0 : heightFade * upReceive);
-                if (mask > 0.015) {
-                  vec2 cUv1 = (wp.xz + wp.y * 0.38) * 0.27 + vec2(uTime * 0.032, uTime * 0.019);
-                  vec2 cUv2 = (wp.xz - wp.y * 0.32) * 0.36 - vec2(uTime * 0.025, -uTime * 0.021);
-                  float ca1 = texture2D(uCausticsMap, cUv1).r;
-                  float ca2 = texture2D(uCausticsMap, cUv2).r;
-                  float caust = pow(clamp((ca1 + ca2) * 0.66, 0.0, 1.0), 2.20);
-                  // Circular Bath = crisp aquamarine caustics; Lucas Bath = warm jade-teal; Hot Caldarium plunges = warm mineral-teal; Great Bath & Sacred Spring = emerald-jade!
-                  vec3 caustTint = (wp.x < -14.0 && wp.x > -24.6 && wp.z > -8.4 && wp.z < 4.8)
-                    ? vec3(0.40, 0.94, 1.00)
-                    : (wp.x > 14.0 && wp.x < 24.6)
-                      ? vec3(0.50, 0.90, 0.72)
-                      : (wp.x < -24.6 || wp.x > 24.6)
-                        ? vec3(0.76, 0.78, 0.56)
-                        : vec3(0.42, 0.92, 0.68);
-                  outgoingLight += diffuseColor.rgb * caustTint * caust * mask * underwaterBoost * rReliefGiMask * 0.44 * max(0.35, uSunStrength);
-                }
-              }
-              `
-                  : ''
-              }
-
-              // 3. LOCALIZED FLICKERING ROMAN BRAZIERS, OIL LAMPS & TEMPLE SACRIFICIAL ALTAR!
-              float f1 = 0.88 + 0.12 * sin(uTime * 11.3 + 0.4) * cos(uTime * 7.1);
-              float f2 = 0.88 + 0.12 * sin(uTime * 9.7 + 2.1) * cos(uTime * 6.3);
-              float f3 = 0.88 + 0.12 * sin(uTime * 12.8 + 4.3);
-              float fireScale = 1.0 + uDuskFactor * 1.05;
-              vec3 fireCol = vec3(2.45, 0.95, 0.26) * fireScale;
-              vec3 lampCol = vec3(1.90, 1.15, 0.48) * fireScale;
-
-              // Great Bath Hall standing braziers (4 corners of the Great Bath schola + Gaius's North Dais!)
-              addRomanFireLight(wp, wn, rViewDir, vec3(-11.4, 1.35, -6.4), fireCol, 9.5, f1, roughnessFactor, fireDiff, fireSpec);
-              addRomanFireLight(wp, wn, rViewDir, vec3( 11.4, 1.35, -6.4), fireCol, 9.5, f2, roughnessFactor, fireDiff, fireSpec);
-              addRomanFireLight(wp, wn, rViewDir, vec3(-11.4, 1.35,  6.4), fireCol, 9.5, f3, roughnessFactor, fireDiff, fireSpec);
-              addRomanFireLight(wp, wn, rViewDir, vec3( 11.4, 1.35,  6.4), fireCol, 9.5, f1, roughnessFactor, fireDiff, fireSpec);
-              addRomanFireLight(wp, wn, rViewDir, vec3(  0.0, 1.55, -9.8), fireCol, 8.5, f2, roughnessFactor, fireDiff, fireSpec);
-
-              // Sacred Spring viewing galleries, Temple Sacrificial Altar & Sulis Minerva Cella golden glow!
-              addRomanFireLight(wp, wn, rViewDir, vec3(-14.6, 1.45, -18.0), fireCol, 9.2, f3, roughnessFactor, fireDiff, fireSpec);
-              addRomanFireLight(wp, wn, rViewDir, vec3(-19.6, 1.45, -10.4), fireCol, 8.5, f1, roughnessFactor, fireDiff, fireSpec);
-              addRomanFireLight(wp, wn, rViewDir, vec3(-21.5, 2.25, -38.0), fireCol, 11.0, f2, roughnessFactor, fireDiff, fireSpec);
-              addRomanFireLight(wp, wn, rViewDir, vec3(-38.0, 3.60, -38.0), vec3(2.8, 1.7, 0.5), 7.8, f1, roughnessFactor, fireDiff, fireSpec);
-
-              // Circular Bath lamp & Men's West Suite (Tepidarium L, SW Domed Laconicum, Caldarium O/P)
-              addRomanFireLight(wp, wn, rViewDir, vec3(-19.3, 4.4,  -1.4), lampCol, 9.2, f3, roughnessFactor, fireDiff, fireSpec);
-              addRomanFireLight(wp, wn, rViewDir, vec3(-28.6, 1.35,  2.0), fireCol, 9.0, f1, roughnessFactor, fireDiff, fireSpec);
-              addRomanFireLight(wp, wn, rViewDir, vec3(-29.0, 1.35,  8.8), fireCol, 8.2, f2, roughnessFactor, fireDiff, fireSpec);
-              addRomanFireLight(wp, wn, rViewDir, vec3(-36.0, 1.35,  8.2), fireCol, 9.0, f3, roughnessFactor, fireDiff, fireSpec);
-
-              // Women's Lucas Bath lamp & Women's East Suite (Tepidarium E & Caldarium F)
-              addRomanFireLight(wp, wn, rViewDir, vec3( 19.3, 4.4,   0.0), lampCol, 9.8, f2, roughnessFactor, fireDiff, fireSpec);
-              addRomanFireLight(wp, wn, rViewDir, vec3( 30.5, 1.35,  4.1), fireCol, 9.0, f1, roughnessFactor, fireDiff, fireSpec);
-              addRomanFireLight(wp, wn, rViewDir, vec3( 30.5, 1.35, -3.0), fireCol, 9.0, f3, roughnessFactor, fireDiff, fireSpec);
-            }
-
+            // 2. REFINED LIVE ANIMATED WATER CAUSTICS BOUNCING UP ONTO BATH PIERS, STEPS & CUTAWAY WALLS!
             ${
-              enableFoliageSSS
+              receiveCaustics
                 ? /* glsl */ `
-              // Lush backlit subsurface scattering translucency for Somerset oaks, cypresses, willows & reeds!
-              {
-                vec3 rSunDir = normalize(vec3(0.42, 0.80, 0.36));
-                vec3 rTransLight = normalize(rSunDir + wn * 0.36);
-                float rBackScatter = pow(clamp(dot(rViewDir, -rTransLight), 0.0, 1.0), 3.0);
-                float rWrapLeaf = clamp((dot(wn, rSunDir) + 0.45) / 1.45, 0.0, 1.0);
-                float rCrownLift = smoothstep(-0.35, 0.75, wn.y);
-                vec3 rLeafGlowCol = mix(vec3(0.82, 0.96, 0.25), vec3(1.18, 0.60, 0.16), uDuskFactor);
-                outgoingLight += diffuseColor.rgb * rLeafGlowCol * (rBackScatter * 0.62 + rWrapLeaf * 0.15 * rCrownLift) * max(0.16, uSunStrength);
+            bool rIsExteriorCausticZone =
+              (wp.z < -24.4) ||
+              (wp.x > -12.3 && wp.z < -13.4) ||
+              (wp.z > 13.6 && wp.x > -14.0);
+            if (wp.y > -1.75 && wp.y < 6.5 && !rIsExteriorCausticZone) {
+              float pDist = romanNearestPoolDist(wp.xz);
+              float nearPool = 1.0 - smoothstep(-0.5, 5.4, pDist);
+              float heightFade = smoothstep(-1.55, 0.18, wp.y) * smoothstep(6.2, 0.9, wp.y);
+              float upReceive = clamp(0.46 - wn.y * 0.64 + (abs(wn.x) + abs(wn.z)) * 0.28, 0.0, 1.0);
+              float underwaterBoost = wp.y < -0.08 ? 1.42 : 1.0;
+              float mask = nearPool * (wp.y < -0.08 ? 1.0 : heightFade * upReceive);
+              if (mask > 0.015) {
+                vec2 cUv1 = (wp.xz + wp.y * 0.38) * 0.27 + vec2(uTime * 0.032, uTime * 0.019);
+                vec2 cUv2 = (wp.xz - wp.y * 0.32) * 0.36 - vec2(uTime * 0.025, -uTime * 0.021);
+                float ca1 = texture2D(uCausticsMap, cUv1).r;
+                float ca2 = texture2D(uCausticsMap, cUv2).r;
+                float caust = pow(clamp((ca1 + ca2) * 0.66, 0.0, 1.0), 2.20);
+                // Circular Bath = aquamarine; Lucas Bath = warm jade-teal; Heated Suites = mineral-teal; Great Bath & Spring = emerald-jade!
+                vec3 caustTint = (wp.x < -16.8 && wp.x > -28.1 && wp.z > -6.3 && wp.z < 6.3)
+                  ? vec3(0.40, 0.94, 1.00)
+                  : (wp.x > 16.8 && wp.x < 27.9)
+                    ? vec3(0.50, 0.90, 0.72)
+                    : (wp.x < -28.1 || wp.x > 27.9)
+                      ? vec3(0.76, 0.78, 0.56)
+                      : vec3(0.42, 0.92, 0.68);
+                outgoingLight += diffuseColor.rgb * caustTint * caust * mask * underwaterBoost * rReliefGiMask * 0.44 * max(0.35, uSunStrength);
               }
+            }
             `
                 : ''
             }
 
-            ${
-              opts.isSkin
-                ? /* glsl */ `
-              float rim = pow(1.0 - max(dot(wn, rViewDir), 0.0), 2.6);
-              outgoingLight += diffuseColor.rgb * vec3(0.32, 0.14, 0.08) * (0.14 + rim * 0.28);
-            `
-                : ''
-            }
-          } else if (rNearBathhouse) {
-            // SUBTERRANEAN DUAL FURNACES (SW WEST & NE EAST), HYPOCAUSTS & GREAT DRAIN CULVERT!
+            // 3. LOCALIZED FLICKERING ROMAN BRAZIERS, TEMPLE ALTAR & EXTERIOR SUNKEN FURNACES (S1 NE & S2 SW)!
+            float f1 = 0.88 + 0.12 * sin(uTime * 11.3 + 0.4) * cos(uTime * 7.1);
+            float f2 = 0.88 + 0.12 * sin(uTime * 9.7 + 2.1) * cos(uTime * 6.3);
+            float f3 = 0.88 + 0.12 * sin(uTime * 12.8 + 4.3);
+            float fireScale = 1.0 + uDuskFactor * 1.05;
+            vec3 fireCol = vec3(2.45, 0.95, 0.26) * fireScale;
+
+            // Great Bath Hall 4 corner braziers + Gaius North Alcove brazier
+            addRomanFireLight(wp, wn, rViewDir, vec3(-13.4, 1.35, -6.8), fireCol, 9.5, f1, roughnessFactor, fireDiff, fireSpec);
+            addRomanFireLight(wp, wn, rViewDir, vec3( 13.4, 1.35, -6.8), fireCol, 9.5, f2, roughnessFactor, fireDiff, fireSpec);
+            addRomanFireLight(wp, wn, rViewDir, vec3(-13.4, 1.35,  6.8), fireCol, 9.5, f3, roughnessFactor, fireDiff, fireSpec);
+            addRomanFireLight(wp, wn, rViewDir, vec3( 13.4, 1.35,  6.8), fireCol, 9.5, f1, roughnessFactor, fireDiff, fireSpec);
+            addRomanFireLight(wp, wn, rViewDir, vec3(  2.4, 1.55, -10.9), fireCol, 8.5, f2, roughnessFactor, fireDiff, fireSpec);
+
+            // Sacred Spring Viewing Passage, Temple Sacrificial Altar (-22.0, 3.2, -38.0) & Temple Pronaos golden glow
+            addRomanFireLight(wp, wn, rViewDir, vec3(-22.1, 1.35,  -9.5), fireCol, 8.5, f1, roughnessFactor, fireDiff, fireSpec);
+            addRomanFireLight(wp, wn, rViewDir, vec3(-22.0, 3.20, -38.0), fireCol, 11.5, f2, roughnessFactor, fireDiff, fireSpec);
+            addRomanFireLight(wp, wn, rViewDir, vec3(-34.2, 4.60, -38.0), vec3(2.6, 1.6, 0.5), 8.0, f1, roughnessFactor, fireDiff, fireSpec);
+
+            // Men's West Suite braziers (Room L, Circular Laconicum M, West Caldarium O/P at Y_HYP_FLOOR = +0.65)
+            addRomanFireLight(wp, wn, rViewDir, vec3(-30.5, 2.00,  3.2), fireCol, 9.0, f1, roughnessFactor, fireDiff, fireSpec);
+            addRomanFireLight(wp, wn, rViewDir, vec3(-35.2, 2.00, 13.7), fireCol, 8.2, f2, roughnessFactor, fireDiff, fireSpec);
+            addRomanFireLight(wp, wn, rViewDir, vec3(-41.5, 2.00, 10.8), fireCol, 9.0, f3, roughnessFactor, fireDiff, fireSpec);
+
+            // Women's East Suite braziers (Room F Caldarium & Room E Tepidarium at Y_HYP_FLOOR = +0.65)
+            addRomanFireLight(wp, wn, rViewDir, vec3( 38.6, 2.00, -4.2), fireCol, 9.0, f3, roughnessFactor, fireDiff, fireSpec);
+            addRomanFireLight(wp, wn, rViewDir, vec3( 30.2, 2.00,  2.8), fireCol, 9.0, f1, roughnessFactor, fireDiff, fireSpec);
+
+            // Exterior Sunken Staff Furnaces (SW Furnace S2 at -47.0, -0.5, 11.2 & NE Furnace S1 at 34.3, -0.6, -10.0)
             float ffWest = 0.85 + 0.15 * sin(uTime * 15.2) * cos(uTime * 9.4);
             float ffEast = 0.85 + 0.15 * sin(uTime * 13.7 + 1.9) * cos(uTime * 8.6 + 0.8);
             vec3 furnaceFire = vec3(3.6, 0.96, 0.18) * (0.48 + uFurnaceHeat * 1.45);
-            vec3 torchCol = vec3(2.1, 1.05, 0.36);
+            addRomanFireLight(wp, wn, rViewDir, vec3(-47.0, -0.5,  11.2), furnaceFire, 11.5, ffWest, roughnessFactor, fireDiff, fireSpec);
+            addRomanFireLight(wp, wn, rViewDir, vec3( 34.3, -0.6, -10.0), furnaceFire, 11.5, ffEast, roughnessFactor, fireDiff, fireSpec);
+          }
 
-            // SW West Furnace & West Hypocaust center
-            addRomanFireLight(wp, wn, rViewDir, vec3(-38.2, -2.7,  8.5), furnaceFire, 13.5, ffWest, roughnessFactor, fireDiff, fireSpec);
-            addRomanFireLight(wp, wn, rViewDir, vec3(-31.0, -2.1,  5.5), torchCol, 9.8, 0.92 + 0.08 * sin(uTime * 8.1), roughnessFactor, fireDiff, fireSpec);
+          ${
+            enableFoliageSSS
+              ? /* glsl */ `
+            // Lush backlit subsurface scattering translucency for Somerset oaks, cypresses, willows & reeds!
+            {
+              vec3 rSunDir = normalize(vec3(0.42, 0.80, 0.36));
+              vec3 rTransLight = normalize(rSunDir + wn * 0.36);
+              float rBackScatter = pow(clamp(dot(rViewDir, -rTransLight), 0.0, 1.0), 3.0);
+              float rWrapLeaf = clamp((dot(wn, rSunDir) + 0.45) / 1.45, 0.0, 1.0);
+              float rCrownLift = smoothstep(-0.35, 0.75, wn.y);
+              vec3 rLeafGlowCol = mix(vec3(0.82, 0.96, 0.25), vec3(1.18, 0.60, 0.16), uDuskFactor);
+              outgoingLight += diffuseColor.rgb * rLeafGlowCol * (rBackScatter * 0.62 + rWrapLeaf * 0.15 * rCrownLift) * max(0.16, uSunStrength);
+            }
+          `
+              : ''
+          }
 
-            // NE East Furnace & East Hypocaust center
-            addRomanFireLight(wp, wn, rViewDir, vec3( 30.5, -2.7, -9.2), furnaceFire, 13.5, ffEast, roughnessFactor, fireDiff, fireSpec);
-            addRomanFireLight(wp, wn, rViewDir, vec3( 30.5, -2.1, -1.0), torchCol, 9.8, 0.92 + 0.08 * cos(uTime * 7.6), roughnessFactor, fireDiff, fireSpec);
-
-            // Great Drain Culvert torches (Z = +11.3)
-            addRomanFireLight(wp, wn, rViewDir, vec3(-14.0, -2.1, 11.3), torchCol, 9.2, 1.0, roughnessFactor, fireDiff, fireSpec);
-            addRomanFireLight(wp, wn, rViewDir, vec3(  0.0, -2.1, 11.3), torchCol, 9.5, 1.0, roughnessFactor, fireDiff, fireSpec);
-            addRomanFireLight(wp, wn, rViewDir, vec3( 14.0, -2.1, 11.3), torchCol, 9.2, 1.0, roughnessFactor, fireDiff, fireSpec);
+          ${
+            opts.isSkin
+              ? /* glsl */ `
+            float rim = pow(1.0 - max(dot(wn, rViewDir), 0.0), 2.6);
+            outgoingLight += diffuseColor.rgb * vec3(0.32, 0.14, 0.08) * (0.14 + rim * 0.28);
+          `
+              : ''
           }
 
           vec3 specTint = mix(vec3(1.0), diffuseColor.rgb, metalnessFactor);

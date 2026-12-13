@@ -31,8 +31,8 @@ export interface ActiveTactileAction {
 
 export class PlayerController {
   public position = new THREE.Vector3(0.0, 0.0, 8.2);
-  public yaw = 0; // 0 looks toward -Z (North across Impluvium toward Caldarium!)
-  public pitch = -0.05;
+  public yaw = 0; // 0 looks toward -Z (North across the Great Bath toward Gaius's North Alcove!)
+  public pitch = -0.04;
   public crouching = false;
   public roomId: RoomId = 'atrium';
   public inWater = false;

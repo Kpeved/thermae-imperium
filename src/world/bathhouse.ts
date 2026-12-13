@@ -22,6 +22,13 @@ import {
   PoolRect,
   SUB_Y,
   UPPER_Y,
+  Y_FURNACE_E,
+  Y_FURNACE_W,
+  Y_HYP_FLOOR,
+  Y_LATRINE,
+  Y_SPRING_WATER,
+  Y_TEMPLE_COURT,
+  Y_TEMPLE_PODIUM,
 } from './blueprint';
 import { createSoftParticleTexture, MediterraneanSkyDome, SunlitDustMotes } from './environment';
 import {
@@ -210,6 +217,7 @@ export class BathhouseWorld {
   private contactShadowMat!: THREE.MeshBasicMaterial;
   private sacredSpringWaterMat!: THREE.ShaderMaterial;
   private latrineWaterMat?: THREE.ShaderMaterial;
+  private greatDrainWaterMat?: THREE.ShaderMaterial;
   private springOverflowJet?: THREE.Mesh;
   private greatBathSteam!: SteamField;
   private sacredSpringSteam!: SteamField;
@@ -256,7 +264,7 @@ export class BathhouseWorld {
     this.buildPropsAndFixtures();
     this.buildAtmosphericEffects();
 
-    // Flush merged static flames, contact shadows, sconces & auxiliary meshes into single draw calls
+    // Flush merged static flames, contact shadows & auxiliary meshes into single draw calls
     this.upperBatch.flush(this.upperGroup);
     this.subBatch.flush(this.subGroup);
 
@@ -266,7 +274,7 @@ export class BathhouseWorld {
 
   private buildLighting(): void {
     // Crisp Romano-British sky bounce with warm Bath limestone shadow fill
-    this.hemiLight = new THREE.HemisphereLight(0x8bb6e4, 0x453522, 0.28);
+    this.hemiLight = new THREE.HemisphereLight(0x8bb6e4, 0x453522, 0.34);
     this.group.add(this.hemiLight);
 
     // Golden sun with a razor-sharp 38m x 38m player-following 2048x2048 shadow frustum (~1.8cm texels!)
@@ -287,96 +295,50 @@ export class BathhouseWorld {
     this.group.add(this.sunLight);
     this.group.add(this.sunLight.target);
 
-    // Subterranean shadow-casting roaring West SW Praefurnium furnace light (active only underground!)
-    this.furnaceLight = new THREE.PointLight(0xff5e14, 34.0, 22, 1.4);
-    this.furnaceLight.position.set(-36.8, SUB_Y + 1.18, 8.5);
+    // Exterior sunken SW West Furnace Stoking Yard (S2) firelight (-47.35, Y_FURNACE_W + 1.15, 11.2)
+    this.furnaceLight = new THREE.PointLight(0xff5e14, 26.0, 20, 1.4);
+    this.furnaceLight.position.set(-47.35, Y_FURNACE_W + 1.15, 11.2);
     this.furnaceLight.castShadow = true;
     this.furnaceLight.shadow.mapSize.set(512, 512);
     this.furnaceLight.shadow.camera.near = 0.3;
-    this.furnaceLight.shadow.camera.far = 20;
+    this.furnaceLight.shadow.camera.far = 18;
     this.furnaceLight.shadow.bias = -0.002;
     this.furnaceLight.shadow.normalBias = 0.035;
-    this.furnaceLight.visible = false;
+    this.furnaceLight.visible = true;
     this.subGroup.add(this.furnaceLight);
 
-    // Subterranean East NE Praefurnium furnace light (non-shadow-casting for GPU budget, active only underground!)
-    this.eastFurnaceLight = new THREE.PointLight(0xff5e14, 28.0, 20, 1.4);
-    this.eastFurnaceLight.position.set(30.5, SUB_Y + 1.18, -8.35);
+    // Exterior sunken NE East Furnace Stoking Yard (S1) firelight (34.3, Y_FURNACE_E + 0.95, -10.0)
+    this.eastFurnaceLight = new THREE.PointLight(0xff5e14, 24.0, 18, 1.4);
+    this.eastFurnaceLight.position.set(34.3, Y_FURNACE_E + 0.95, -10.0);
     this.eastFurnaceLight.castShadow = false;
-    this.eastFurnaceLight.visible = false;
+    this.eastFurnaceLight.visible = true;
     this.subGroup.add(this.eastFurnaceLight);
   }
 
   /**
-   * Level & portal-aware wing + Somerset town/valley visibility culling + dynamic light toggling:
-   * - Upstairs skips subterranean brick/furnace shadow map; Praefurnium skips sunlit Bath-stone halls!
-   * - In Aerial mode or exterior courtyards (Temple Precinct, NE Tholos Plaza, South Roman Gym),
-   *   keeps ALL 7 upper v2 wings AND `landscapeGroup` visible for a 100% seamless skyline!
-   * - Inside enclosed halls, shows active + adjacent wings, keeping `landscapeGroup` visible in
-   *   `atrium` and `sacred_spring` (glimpsed through Diocletian/clerestory windows) while culling it
-   *   inside deep enclosed heated suites & subterranean vaults.
+   * Stage 1 Open-Top Cutaway Visibility:
+   * Because Stage 1 is an open-top architectural cutaway AND our Furnaces (S1 NE, S2 SW) and
+   * North Great Drain (Z = -17.0, Y = -2.0) are open-air cutaway staff zones, keep BOTH
+   * `upperGroup` AND `subGroup`, ALL 7 upper wings, `as_subterranean_hypocausts`, AND
+   * `landscapeGroup` visible AT ALL TIMES so nothing ever vanishes!
    */
-  public setActiveLevel(roomId: RoomId, cameraY = 0, _cameraX = 0, _cameraZ = 0): void {
-    const inPraefurnium = roomId === 'praefurnium';
-    const inTunnel = roomId === 'tunnel';
-    const isAerial = cameraY > 6.0;
-    const isExteriorGround =
-      roomId === 'temple_precinct' || roomId === 'north_plaza' || roomId === 'south_gym';
-    const showAllWings = isAerial || isExteriorGround;
-    const anyServiceDoorOpen =
-      (this.doors.get('door_staff_atrium')?.angle ?? 0) > 0.05 ||
-      (this.doors.get('door_staff_tepidarium')?.angle ?? 0) > 0.05 ||
-      (this.doors.get('door_staff_caldarium')?.angle ?? 0) > 0.05;
+  public setActiveLevel(_roomId: RoomId, _cameraY = 0, _cameraX = 0, _cameraZ = 0): void {
+    this.upperGroup.visible = true;
+    this.subGroup.visible = true;
+    this.sunLight.visible = true;
+    this.furnaceLight.visible = true;
+    this.eastFurnaceLight.visible = true;
+    this.landscapeGroup.visible = true;
 
-    this.upperGroup.visible = !inPraefurnium || isAerial;
-    this.subGroup.visible = !isAerial && (inPraefurnium || inTunnel || anyServiceDoorOpen);
-
-    this.sunLight.visible = !inPraefurnium || isAerial;
-    const showFurnaces = !isAerial && (inPraefurnium || inTunnel);
-    this.furnaceLight.visible = showFurnaces;
-    this.eastFurnaceLight.visible = showFurnaces;
-
-    if (this.upperGroup.visible) {
-      const setWing = (name: string, vis: boolean) => {
-        const w = this.wingGroups.get(name);
-        if (w) w.visible = vis;
-      };
-      setWing('as_great_bath', true);
-      setWing(
-        'as_sacred_spring',
-        showAllWings || roomId === 'sacred_spring' || roomId === 'atrium' || roomId === 'frigidarium'
-      );
-      setWing(
-        'as_temple_precinct',
-        showAllWings || roomId === 'sacred_spring'
-      );
-      setWing(
-        'as_north_plaza_tholos',
-        showAllWings || roomId === 'sacred_spring' || roomId === 'atrium'
-      );
-      setWing(
-        'as_west_baths_mens',
-        showAllWings || roomId === 'frigidarium' || roomId === 'caldarium' || roomId === 'atrium' || roomId === 'sacred_spring'
-      );
-      setWing(
-        'as_east_baths_womens',
-        showAllWings || roomId === 'tepidarium' || roomId === 'east_womens' || roomId === 'atrium'
-      );
-      setWing(
-        'as_south_gym_palaestra',
-        showAllWings || roomId === 'atrium' || roomId === 'frigidarium' || roomId === 'caldarium' || roomId === 'tepidarium' || roomId === 'east_womens'
-      );
-
-      this.landscapeGroup.visible = showAllWings;
-    } else {
-      this.landscapeGroup.visible = false;
+    for (const wing of this.wingGroups.values()) {
+      wing.visible = true;
     }
   }
 
   /**
    * Dynamically manages the directional sun shadow frustum:
    * - Ground level: razor-sharp 38m x 38m frustum texel-snapped around the player (~1.8cm texels!).
-   * - Aerial Overview (cameraY > 6.0): expansive 250m x 250m frustum (-125..+125, far = 290, centered on (-8, 0, -18))
+   * - Aerial Overview (cameraY > 6.0): expansive 250m x 250m frustum (-125..+125, far = 290, centered on (-5, 0, -14))
    *   so the entire walled Roman town of Aquae Sulis, sanctuary, theatre, bridge & valley woodland cast cohesive shadows!
    */
   public updateSunShadowFocus(focusPos: THREE.Vector3, isAerial = false): void {
@@ -406,8 +368,8 @@ export class BathhouseWorld {
     }
 
     if (isAerial) {
-      const ax = -8.0;
-      const az = -18.0;
+      const ax = -5.0;
+      const az = -14.0;
       this.sunLight.target.position.set(ax, 0.0, az);
       this.sunLight.position.set(
         ax + this.sunDir.x * 125,
@@ -690,10 +652,10 @@ export class BathhouseWorld {
       return inside ? maxNeg : Math.sqrt(minD2);
     };
 
-    // Exact 25 EXCLUSION_RECTS from blender_scripts/aquae_sulis_v2/build_somerset_town_valley.py
+    // Exact 25 EXCLUSION_RECTS (expanded sanctuary_cutout to exact Aquae Sulis v3 1:1 footprint!)
     const EXCLUSION_RECTS: ReadonlyArray<[number, number, number, number]> = [
-      [-54.5, 37.0, -56.5, 23.0],    // sanctuary_cutout
-      [-61.0, 43.5, -63.0, 29.5],    // ring_road_outer
+      [-56.5, 45.2, -56.5, 29.5],    // sanctuary_cutout (1:1 v3 metric complex!)
+      [-61.0, 46.5, -63.0, 31.0],    // ring_road_outer
       [-91.5, -56.5, -95.5, -60.5],  // nw_theatre
       [-49.0, -23.0, -100.0, -69.0], // nw_domus
       [-15.0, -0.5, -99.0, -65.0],   // nw_tabernae_cardo
@@ -723,8 +685,8 @@ export class BathhouseWorld {
       x >= x0 - pad && x <= x1 + pad && z >= z0 - pad && z <= z1 + pad;
 
     const inAnyExclusionRect = (x: number, z: number, pad: number): boolean => {
-      // Explicit sanctuary cutout guard X:[-55..+38], Z:[-57..+24]
-      if (inRect(x, z, -55.0, 38.0, -57.0, 24.0, pad)) return true;
+      // Explicit sanctuary cutout guard X:[-56.5..+45.2], Z:[-56.5..+29.5]
+      if (inRect(x, z, -56.5, 45.2, -56.5, 29.5, pad)) return true;
       for (let i = 0; i < EXCLUSION_RECTS.length; i++) {
         const [x0, x1, z0, z1] = EXCLUSION_RECTS[i];
         if (x >= x0 - pad && x <= x1 + pad && z >= z0 - pad && z <= z1 + pad) return true;
@@ -1285,107 +1247,52 @@ export class BathhouseWorld {
   }
 
   private buildSubterraneanProps(): void {
-    const H = 2.60;
+    // Stage 1 / Aquae Sulis v3: Exterior Sunken Staff Furnaces (S2 SW at Y_FURNACE_W=-1.30m & S1 NE at Y_FURNACE_E=-1.52m)
+    // (Old v2 -4.0m basement pilae colliders, floating lamps & south tunnel sconces removed!)
 
-    // Colliders matching the exact West & East brick pilae stacks & stone column drums inside as_subterranean_hypocausts.glb
-    const westBrickPilae: Array<[number, number]> = [
-      [-38.2, -0.2], [-36.6, -0.2], [-35.0, -0.2], [-33.4, -0.2], [-31.8, -0.2],
-      [-30.2, -0.2], [-28.6, -0.2], [-27.0, -0.2], [-25.6, -0.2],
-      [-38.2,  1.2], [-36.6,  1.2], [-35.0,  1.2], [-33.4,  1.2], [-31.8,  1.2],
-      [-30.2,  1.2], [-28.6,  1.2], [-27.0,  1.2], [-25.6,  1.2],
-      [-38.2,  2.8], [-36.6,  2.8], [-35.0,  2.8], [-33.4,  2.8],
-      [-38.2,  4.4], [-36.6,  4.4], [-35.0,  4.4], [-33.4,  4.4],
-      [-35.4, 11.2],
-    ];
-    const westStoneDrums: Array<[number, number]> = [
-      [-31.6,  2.6], [-29.2,  2.6], [-26.8,  2.6],
-      [-25.5,  5.0], [-25.5,  7.6],
-      [-33.4,  5.8],
-      [-33.6, 11.1], [-31.4, 11.1], [-29.2, 11.1],
-    ];
-    const eastPilaeAndDrums: Array<[number, number]> = [
-      [28.8, 6.0], [31.6, 6.0], [28.6, -5.4], [32.4, -5.4],
-    ];
-    for (const pz of [-8.2, -6.6, -5.0, -3.4, -1.8, -0.2, 1.4, 3.0]) {
-      eastPilaeAndDrums.push([25.8, pz], [27.4, pz]);
-    }
-    for (const pz of [-8.2, -6.6, -5.0, -3.4, -1.8, -0.2, 1.4, 3.0, 4.6, 6.2]) {
-      eastPilaeAndDrums.push([33.6, pz], [35.2, pz]);
-    }
-    for (const [px, pz] of [...westBrickPilae, ...westStoneDrums, ...eastPilaeAndDrums]) {
-      this.colliders.push({ x: px, z: pz, r: 0.36, yMin: SUB_Y - 0.5, yMax: SUB_Y + H });
-    }
-
-    // Hero Interactive SW West Praefurnium Furnace (.glb) recessed into the SW arched flue facing East (+X)
+    // Hero Interactive SW West Furnace (.glb) inside SW Stoking Yard (X=-50.2..-45.4, Z=7.9..15.0, Y=-1.30)
+    // Rear brick flue presses flush against X=-44.9 firing East into West Caldarium O/P; firebox opens West toward stoker!
     const furnace = this.assets.cloneModel('hypocaust_furnace');
-    furnace.position.set(-38.0, SUB_Y, 8.5);
-    furnace.rotation.y = Math.PI / 2;
+    furnace.position.set(-46.15, Y_FURNACE_W, 11.2);
+    furnace.rotation.y = -Math.PI / 2;
     this.subGroup.add(furnace);
     this.fireboxDoor = furnace.getObjectByName('FireboxDoor') ?? undefined;
     this.bellowsTop = furnace.getObjectByName('BellowsTop') ?? undefined;
-    this.colliders.push({ x: -38.2, z: 8.5, r: 1.35, yMin: SUB_Y - 0.5, yMax: SUB_Y + H });
+    this.colliders.push({ x: -46.15, z: 11.2, r: 1.15, yMin: Y_FURNACE_W - 0.5, yMax: Y_FURNACE_W + 2.4 });
 
-    // NE East Praefurnium Furnace collider (arched brick furnace modeled inside as_subterranean_hypocausts.glb)
-    this.colliders.push({ x: 30.5, z: -9.2, r: 1.35, yMin: SUB_Y - 0.5, yMax: SUB_Y + H });
+    // NE East Furnace (S1: X=34.3, Z=-10.0, Y=-1.52) masonry firebox collider firing South into Women's Room F
+    this.colliders.push({ x: 34.3, z: -8.8, r: 0.95, yMin: Y_FURNACE_E - 0.5, yMax: Y_FURNACE_E + 2.4 });
 
-    // Oak Firewood Bundle Stack near SW Praefurnium (-34.8, SUB_Y, +5.2), clear of pilae & stoking aisle
+    // Oak Firewood Bundle Stack inside SW Furnace Stoking Yard (North side, clear of S2 door & central aisle)
     for (let i = 0; i < 6; i++) {
       const bundle = this.assets.cloneModel('firewood_bundle');
       const row = Math.floor(i / 3);
       const col = i % 3;
-      bundle.position.set(-35.22 + col * 0.42 - row * 0.08, SUB_Y + 0.16 + row * 0.25, 5.2);
+      bundle.position.set(-48.82 + col * 0.42 - row * 0.08, Y_FURNACE_W + 0.16 + row * 0.25, 8.8);
       bundle.rotation.y = (i % 2) * 0.18 - 0.08;
       this.subGroup.add(bundle);
     }
 
-    // Underground Contraband & Wax-Sealed Contract Table in West Hypocaust central lane (-27.2, SUB_Y, +6.2)
+    // Staff Contraband & Wax-Sealed Contract Table inside SW Furnace Stoking Yard (South side, -48.4, Y_FURNACE_W, 14.0)
     const table = this.assets.cloneModel('linen_stand');
-    table.position.set(-27.2, SUB_Y, 6.2);
+    table.position.set(-48.4, Y_FURNACE_W, 14.0);
     table.rotation.y = Math.PI;
     for (let i = 0; i < 3; i++) {
       const t = table.getObjectByName(`TowelStack_${i}`);
       if (t) t.visible = false;
     }
     this.subGroup.add(table);
-    this.colliders.push({ x: -27.2, z: 6.2, r: 0.65, yMin: SUB_Y - 0.5, yMax: SUB_Y + 2.0 });
+    this.colliders.push({ x: -48.4, z: 14.0, r: 0.62, yMin: Y_FURNACE_W - 0.5, yMax: Y_FURNACE_W + 1.8 });
 
     const scroll = this.assets.cloneModel('contract_scroll');
-    scroll.position.set(-27.0, SUB_Y + 0.98, 6.18);
+    scroll.position.set(-48.2, Y_FURNACE_W + 0.98, 13.98);
     scroll.rotation.y = 0.4;
     this.subGroup.add(scroll);
     this.contractScrollMesh = scroll;
 
     const hemlockStash = this.assets.cloneModel('tool_hemlock');
-    hemlockStash.position.set(-27.48, SUB_Y + 0.99, 6.24);
+    hemlockStash.position.set(-48.68, Y_FURNACE_W + 0.99, 14.02);
     this.subGroup.add(hemlockStash);
-
-    // Hanging Roman Oil Lamps across BOTH West & East Hypocausts (aligned with lightingShader.ts!)
-    this.placeOilLamp(-35.4, SUB_Y + H, 8.5, 0.62, true);
-    this.placeOilLamp(-31.0, SUB_Y + H, 5.5, 0.64, true);
-    this.placeOilLamp(-27.2, SUB_Y + H, 6.2, 0.64, true);
-    this.placeOilLamp(-29.8, SUB_Y + H, 8.8, 0.62, true);
-
-    this.placeOilLamp(30.5, SUB_Y + H, -5.8, 0.62, true);
-    this.placeOilLamp(30.5, SUB_Y + H, -1.0, 0.64, true);
-    this.placeOilLamp(30.5, SUB_Y + H,  4.4, 0.64, true);
-    this.placeOilLamp(26.0, SUB_Y + H,  6.6, 0.62, true);
-
-    // Warm glowing sconces along the Vaulted Great Drain Culvert (Z = +11.3, X = -16, -6, 0, +6, +16) & all 3 Staff Stairs
-    const sconceMat = new THREE.MeshBasicMaterial({ color: 0xffb35c });
-    const tunnelSconces: Array<[number, number, number]> = [
-      [-16.0, SUB_Y + 2.20, 11.85], // Great Drain West (clears Staff Stair A North flight)
-      [ -6.0, SUB_Y + 2.25, 11.30], // Great Drain West-Center
-      [  0.0, SUB_Y + 2.25, 11.30], // Great Drain Center beneath Great Bath!
-      [  6.0, SUB_Y + 2.25, 11.30], // Great Drain East-Center
-      [ 16.0, SUB_Y + 2.25, 11.30], // Great Drain East
-      [-17.5, -0.35, 10.70],        // Staff Stair A mid-ramp
-      [ 21.5, -0.35, 10.70],        // Staff Stair B mid-ramp
-      [-29.6, -0.35, 13.40],        // Staff Stair C mid-ramp
-    ];
-    for (const [sx, sy, sz] of tunnelSconces) {
-      this.subBatch.add(new THREE.SphereGeometry(0.11, 8, 8), sconceMat, sx, sy, sz, 0, 0, 0, false, false);
-      this.addFlameBillboard(sx, sy + 0.14, sz, 0.24, true);
-    }
   }
 
   private buildPools(): void {
@@ -1409,14 +1316,17 @@ export class BathhouseWorld {
 
       let waterGeo: THREE.BufferGeometry;
       if (rect.id === 'east_womens_north') {
-        // Semicircular Lucas Bath North Domed Plunge (inner_r = 2.90, bulging North -Z!)
-        waterGeo = new THREE.CircleGeometry(2.86, 28, 0, Math.PI);
+        // Semicircular Lucas Bath North Domed Plunge (CX=22.35, CZ=-10.5, R=2.95, bulging North -Z!)
+        waterGeo = new THREE.CircleGeometry(2.92, 28, 0, Math.PI);
+      } else if (rect.id === 'east_womens_south') {
+        // Twin NE Hot Plunge West (CX=30.2, CZ=-9.8, R=1.92 at Y=Y_HYP_FLOOR-0.15=+0.50!)
+        waterGeo = new THREE.CircleGeometry(1.92, 28);
       } else if (rect.circle) {
         waterGeo = new THREE.CircleGeometry(rect.circle.radius - 0.03, 36);
       } else if (rect.id === 'caldarium_west') {
-        // Apsidal-ended stadium shape matching Men's NW Oblong Hot Immersion Bath (R=2.0, halfStraight=0.70)!
-        const hs = 0.70;
-        const sr = 1.97;
+        // Apsidal-ended stadium shape matching Men's Oblong Hot Bath (X=-36.5..-29.6, Z=-5.0..-1.2, Y=+0.49)
+        const sr = d * 0.5 - 0.03; // 1.87m
+        const hs = Math.max(0.1, (w - 0.06) * 0.5 - sr); // 1.55m
         const shape = new THREE.Shape();
         shape.absarc(hs, 0, sr, -Math.PI / 2, Math.PI / 2, false);
         shape.absarc(-hs, 0, sr, Math.PI / 2, Math.PI * 1.5, false);
@@ -1442,29 +1352,31 @@ export class BathhouseWorld {
       waterMesh.position.set(rect.circle ? rect.circle.cx : cx, rect.waterY, rect.circle ? rect.circle.cz : cz);
       this.upperGroup.add(waterMesh);
 
-      // Paired secondary basins sharing live pool shader uniforms (Lucas South Domed Plunge & East NE Twin Hot Plunge!)
+      // Paired secondary basins sharing live pool shader uniforms!
       let extraWaterMesh: THREE.Mesh | undefined;
       if (rect.id === 'east_womens_north') {
-        const southApseGeo = new THREE.CircleGeometry(2.86, 28, Math.PI, Math.PI);
+        // Lucas Bath South Semicircular Domed Plunge (CX=22.35, CZ=+10.5, R=2.95, bulging South +Z!)
+        const southApseGeo = new THREE.CircleGeometry(2.92, 28, Math.PI, Math.PI);
         extraWaterMesh = new THREE.Mesh(southApseGeo, waterMat);
         extraWaterMesh.rotation.x = -Math.PI / 2;
-        extraWaterMesh.position.set(19.3, rect.waterY, 9.0);
+        extraWaterMesh.position.set(22.35, rect.waterY, 10.5);
         this.upperGroup.add(extraWaterMesh);
       } else if (rect.id === 'east_womens_south') {
-        const eastTwinGeo = new THREE.CircleGeometry(1.72, 28);
+        // Twin NE Hot Plunge East (CX=38.4, CZ=-9.8, R=1.92 at Y=+0.50!)
+        const eastTwinGeo = new THREE.CircleGeometry(1.92, 28);
         extraWaterMesh = new THREE.Mesh(eastTwinGeo, waterMat);
         extraWaterMesh.rotation.x = -Math.PI / 2;
-        extraWaterMesh.position.set(34.0, rect.waterY, -8.6);
+        extraWaterMesh.position.set(38.4, rect.waterY, -9.8);
         this.upperGroup.add(extraWaterMesh);
       } else if (rect.id === 'caldarium_west') {
-        // Twin West Caldarium O & P recessed apsidal hot-plunge basins (X=-40.15, Z=+6.2 & +10.2, R=1.28)
-        for (const bz of [6.2, 10.2]) {
-          const apseSemi = new THREE.Mesh(new THREE.CircleGeometry(1.24, 20, Math.PI * 0.5, Math.PI), waterMat);
+        // Twin West Caldarium O & P apsidal hot-plunge water basins (X=-44.9, Z=8.4 & 13.0, R=1.40, Y=+0.49)
+        for (const bz of [8.4, 13.0]) {
+          const apseSemi = new THREE.Mesh(new THREE.CircleGeometry(1.40, 22, Math.PI * 0.5, Math.PI), waterMat);
           apseSemi.rotation.x = -Math.PI / 2;
-          apseSemi.position.set(-40.15, rect.waterY, bz);
-          const apseFront = new THREE.Mesh(new THREE.PlaneGeometry(0.60, 2.48, 4, 8), waterMat);
+          apseSemi.position.set(-44.9, rect.waterY, bz);
+          const apseFront = new THREE.Mesh(new THREE.PlaneGeometry(0.28, 2.78, 4, 8), waterMat);
           apseFront.rotation.x = -Math.PI / 2;
-          apseFront.position.set(-39.85, rect.waterY, bz);
+          apseFront.position.set(-44.76, rect.waterY, bz);
           this.upperGroup.add(apseSemi, apseFront);
           if (!extraWaterMesh) extraWaterMesh = apseSemi;
         }
@@ -1489,39 +1401,41 @@ export class BathhouseWorld {
         waterMat,
       };
 
-      // Animated Thermal Inflow Jets & Lion Spouts (Great Bath, Circular Bath & Lucas Bath)
+      // Animated Thermal Inflow Jets & Lion Spouts (exact v3 pool rims!)
       if (rect.id === 'impluvium') {
         const spout = this.assets.cloneModel('lion_spout');
-        spout.position.set(-9.18, 0.78, -4.32);
+        spout.position.set(-10.8, 0.78, -4.6);
         spout.rotation.y = Math.PI * 0.25; // angled diagonally SE into the Great Bath!
         const jet = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.095, 1.35, 10), jetMat);
-        jet.position.set(-8.82, 0.24, -3.96);
+        jet.position.set(-10.44, 0.24, -4.24);
         jet.rotation.order = 'YXZ';
         jet.rotation.y = Math.PI * 0.25;
         jet.rotation.x = 0.42;
         this.upperGroup.add(spout, jet);
         runtime.waterJet = jet;
       } else if (rect.id === 'frigidarium') {
+        // Circular Bath West rim spout clear of R=4.25 pool (-22.45 - 4.25 = -26.70)
         const spout = this.assets.cloneModel('lion_spout');
-        spout.position.set(-22.62, 0.62, -1.4);
+        spout.position.set(-26.85, 0.62, 0.0);
         spout.rotation.y = Math.PI / 2;
         const jet = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.068, 0.95, 10), jetMat);
-        jet.position.set(-22.25, 0.22, -1.4);
+        jet.position.set(-26.48, 0.22, 0.0);
         jet.rotation.z = -0.38;
         this.upperGroup.add(spout, jet);
         runtime.waterJet = jet;
       } else if (rect.id === 'tepidarium') {
+        // Lucas Bath East rim spout clear of pool (maxX = 25.1)
         const spout = this.assets.cloneModel('lion_spout');
-        spout.position.set(21.65, 0.62, 0.0);
+        spout.position.set(25.25, 0.62, 0.0);
         spout.rotation.y = -Math.PI / 2;
         const jet = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.072, 0.95, 10), jetMat);
-        jet.position.set(21.28, 0.22, 0.0);
+        jet.position.set(24.88, 0.22, 0.0);
         jet.rotation.z = 0.38;
         this.upperGroup.add(spout, jet);
         runtime.waterJet = jet;
       }
 
-      // Interactive Bronze Aqueduct Sluice Valves (Great Bath, Circular Bath, Lucas Bath & Women's East Hot Plunge)
+      // Interactive Bronze Aqueduct Sluice Valves (clear of all v3 pool rims!)
       if (
         rect.id === 'impluvium' ||
         rect.id === 'frigidarium' ||
@@ -1530,16 +1444,16 @@ export class BathhouseWorld {
       ) {
         const valve = this.assets.cloneModel('aqueduct_valve');
         if (rect.id === 'impluvium') {
-          valve.position.set(-10.85, 0.0, -5.85);
+          valve.position.set(-12.6, UPPER_Y, -6.2);
           valve.rotation.y = Math.PI * 0.25;
         } else if (rect.id === 'frigidarium') {
-          valve.position.set(-15.5, 0.0, -5.8);
+          valve.position.set(-17.8, UPPER_Y, -4.8);
           valve.rotation.y = 0;
         } else if (rect.id === 'tepidarium') {
-          valve.position.set(16.2, 0.0, 5.8);
-          valve.rotation.y = Math.PI;
+          valve.position.set(18.1, UPPER_Y, 5.2);
+          valve.rotation.y = Math.PI / 2;
         } else {
-          valve.position.set(25.6, 0.0, -5.98);
+          valve.position.set(32.3, Y_HYP_FLOOR, -7.0);
           valve.rotation.y = 0;
         }
         this.upperGroup.add(valve);
@@ -1557,36 +1471,63 @@ export class BathhouseWorld {
       this.pools.set(rect.id, runtime);
     }
 
-    // THE SACRED SPRING (King's Spring 46°C Reservoir: exact v2 bounds X[-24.0..-15.2], Z[-22.4..-13.8])
+    // THE SACRED SPRING (King's Spring 46°C Irregular Octagonal Reservoir at Y_SPRING_WATER = +0.55 m!)
+    // Exact SS_TANK_POLY from blueprint/spec.py: reversed into CCW XY (wx, -wz) so rotation.x = -PI/2 maps exact (wx, +0.55, wz)!
     this.sacredSpringWaterMat = createRomanWaterMaterial(this.assets.causticsTex, 'sacred_spring_teal', false);
     this.sacredSpringWaterMat.uniforms.uTempNorm.value = 1.0;
     this.sacredSpringWaterMat.uniforms.uClarity.value = 0.88;
-    const springMesh = new THREE.Mesh(new THREE.PlaneGeometry(8.72, 8.52, 22, 22), this.sacredSpringWaterMat);
+    const ssPoly: ReadonlyArray<[number, number]> = [
+      [-30.5, -22.8],
+      [-21.0, -23.4],
+      [-14.8, -20.5],
+      [-14.2, -14.2],
+      [-17.8, -11.5],
+      [-26.5, -11.4],
+      [-31.4, -15.2],
+      [-31.5, -20.2],
+    ];
+    const springShape = new THREE.Shape();
+    for (let i = ssPoly.length - 1; i >= 0; i--) {
+      const [wx, wz] = ssPoly[i];
+      if (i === ssPoly.length - 1) springShape.moveTo(wx, -wz);
+      else springShape.lineTo(wx, -wz);
+    }
+    springShape.closePath();
+    const springGeo = new THREE.ShapeGeometry(springShape, 4);
+    const spPos = springGeo.getAttribute('position');
+    const spUv = springGeo.getAttribute('uv');
+    for (let i = 0; i < spPos.count; i++) {
+      spUv.setXY(i, (spPos.getX(i) - -31.5) / 17.3, (spPos.getY(i) - 11.4) / 12.0);
+    }
+    spUv.needsUpdate = true;
+    const springMesh = new THREE.Mesh(springGeo, this.sacredSpringWaterMat);
     springMesh.rotation.x = -Math.PI / 2;
-    springMesh.position.set(-19.6, -0.35, -18.1);
+    springMesh.position.set(0.0, Y_SPRING_WATER, 0.0);
     this.upperGroup.add(springMesh);
 
-    // Animated geothermal thermal rush pouring out through the East arched Spring Overflow Sluice (-15.4, -0.05, -18.1)!
-    const overflowJet = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.16, 0.95, 10), jetMat);
-    overflowJet.position.set(-15.4, -0.05, -18.1);
+    // Animated geothermal thermal rush pouring East through SLUICE -> ARCH into the North Great Drain (-13.2, 0.15, -16.9)!
+    const overflowJet = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.16, 1.05, 10), jetMat);
+    overflowJet.position.set(-13.2, 0.15, -16.9);
     overflowJet.rotation.z = Math.PI * 0.42;
     this.upperGroup.add(overflowJet);
     this.springOverflowJet = overflowJet;
 
-    // FLUSHED ROMAN LATRINES RUNNING WATER CHANNEL (South Latrines X[-18.2..-14.4], Z[+12.9..+16.9], Y = -0.22)
-    // Plus shallow open carved *tersorium* sponge-stick hand-washing gutter right in front of the benches (Y = 0.024)!
+    // SUNKEN FLUSHED ROMAN LATRINES RUNNING WATER (X = -19.1..-14.1, Z = 17.5..23.0, Y_LATRINE = -0.76m!)
+    // Running U-shaped flush trough at Y_LATRINE - 0.24 = -1.00m + shallow carved *tersorium* gutter at Y_LATRINE + 0.025!
     this.latrineWaterMat = createRomanWaterMaterial(this.assets.causticsTex, 'circular_aqua', false);
     this.latrineWaterMat.uniforms.uTempNorm.value = 0.08;
     this.latrineWaterMat.uniforms.uClarity.value = 0.78;
+    const troughY = Y_LATRINE - 0.24; // -1.00 m
+    const gutterY = Y_LATRINE + 0.025; // -0.735 m
     const latrineStrips: Array<[number, number, number, number, number]> = [
-      // Deep U-shaped running flush trough beneath the North, East & South stone keyhole benches (Y = -0.22)
-      [-16.30, -0.22, 13.00, 3.80, 0.36],
-      [-14.63, -0.22, 14.855, 0.46, 3.35],
-      [-16.30, -0.22, 16.71, 3.80, 0.36],
-      // Shallow open carved limestone *tersorium* hand-washing gutter in front of the seats (Y = 0.024)
-      [-16.395, 0.024, 13.59, 2.29, 0.16],
-      [-15.35, 0.024, 14.855, 0.20, 2.37],
-      [-16.395, 0.024, 16.12, 2.29, 0.16],
+      // Deep U-shaped running flush trough beneath West, South & East stone keyhole benches
+      [-18.92, troughY, 20.55, 0.42, 4.65],
+      [-16.60, troughY, 22.84, 4.70, 0.42],
+      [-14.28, troughY, 20.55, 0.42, 4.65],
+      // Shallow open carved limestone *tersorium* sponge-stick hand-washing gutter in front of seats
+      [-18.18, gutterY, 20.48, 0.18, 3.55],
+      [-16.60, gutterY, 22.14, 3.36, 0.18],
+      [-15.02, gutterY, 20.48, 0.18, 3.55],
     ];
     for (const [lx, ly, lz, lw, ld] of latrineStrips) {
       const strip = new THREE.Mesh(new THREE.PlaneGeometry(lw, ld, 8, 2), this.latrineWaterMat);
@@ -1594,6 +1535,15 @@ export class BathhouseWorld {
       strip.position.set(lx, ly, lz);
       this.upperGroup.add(strip);
     }
+
+    // REAL WALKABLE NORTH GREAT DRAIN WATER CHANNEL (Z = -17.0, X = -12.3..35.6, Y = SUB_Y + 0.08 = -1.92m!)
+    this.greatDrainWaterMat = createRomanWaterMaterial(this.assets.causticsTex, 'lucas_warm', false);
+    this.greatDrainWaterMat.uniforms.uTempNorm.value = 0.52;
+    this.greatDrainWaterMat.uniforms.uClarity.value = 0.72;
+    const drainWater = new THREE.Mesh(new THREE.PlaneGeometry(47.9, 0.92, 40, 2), this.greatDrainWaterMat);
+    drainWater.rotation.x = -Math.PI / 2;
+    drainWater.position.set(11.65, SUB_Y + 0.08, -17.0);
+    this.subGroup.add(drainWater);
   }
 
   private buildDoors(): void {
@@ -1601,8 +1551,8 @@ export class BathhouseWorld {
     const iron = this.assets.materials.forgedIron;
 
     for (const spec of DOORS) {
-      // Orient Women's East Caldarium locking bar facing West (-X) into the Lucas Bath exterior!
-      const visualRotY = spec.id === 'door_womens_caldarium' ? -Math.PI / 2 : spec.rotY;
+      // Every v3 door in blueprint.ts already carries its exact world orientation (D18 rotY=0 faces +Z into Room E!)
+      const visualRotY = spec.rotY;
       const doorGroup = new THREE.Group();
       doorGroup.position.set(spec.x, spec.y, spec.z);
       doorGroup.rotation.y = visualRotY;
@@ -1612,12 +1562,13 @@ export class BathhouseWorld {
       let barMesh: THREE.Object3D | undefined;
 
       if (spec.isEntranceGate) {
-        // Monumental Twin-Leaf Roman Bronze Grille Gate fitting the Temple Precinct East Triumphal Gateway!
-        const leafW = 1.72;
-        const leafH = 3.15;
+        // Monumental Twin-Leaf Roman Bronze Grille Gate fitting Temple Precinct East Sanctuary Gate (T1, width = 3.8m)
+        const leafW = spec.width * 0.485;
+        const leafH = 2.85;
+        const halfSpan = spec.width * 0.5;
         const buildGateLeaf = (dir: number): THREE.Group => {
           const leafPivot = new THREE.Group();
-          leafPivot.position.set(dir * -1.75, 0, 0);
+          leafPivot.position.set(dir * -halfSpan, 0, 0);
           const buildBar = (w: number, h: number, d: number, lx: number, ly: number, mat: THREE.Material) => {
             const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
             m.position.set(dir * lx, ly, 0);
@@ -1625,13 +1576,11 @@ export class BathhouseWorld {
             m.receiveShadow = true;
             leafPivot.add(m);
           };
-          // Outer bronze frame rails
           buildBar(0.10, leafH, 0.10, 0.05, leafH * 0.5, bronze);
           buildBar(0.10, leafH, 0.10, leafW - 0.05, leafH * 0.5, bronze);
           buildBar(leafW, 0.12, 0.12, leafW * 0.5, 0.10, bronze);
-          buildBar(leafW, 0.12, 0.12, leafW * 0.5, 1.55, bronze);
+          buildBar(leafW, 0.12, 0.12, leafW * 0.5, 1.45, bronze);
           buildBar(leafW, 0.12, 0.12, leafW * 0.5, leafH - 0.06, bronze);
-          // Vertical forged-iron spear pickets
           for (let i = 1; i <= 5; i++) {
             buildBar(0.045, leafH - 0.16, 0.045, (leafW / 6) * i, leafH * 0.5, iron);
           }
@@ -1688,7 +1637,6 @@ export class BathhouseWorld {
       });
 
       if (spec.barrable) {
-        // Transform exterior locking bar offset (lx=+0.85 * scaleX, lz=+0.42) into world space using visualRotY!
         const barScaleX = spec.width / 1.62;
         const cosR = Math.cos(visualRotY);
         const sinR = Math.sin(visualRotY);
@@ -1709,59 +1657,45 @@ export class BathhouseWorld {
   }
 
   private buildPropsAndFixtures(): void {
-    // 1. Register exact colliders for Great Bath piers, Drinking Pedestal, Temple Altar, Quadrangular Monument, Tholos & Portico Columns!
+    // 1. Register exact colliders for Great Bath piers, Drinking Pedestal, Temple Altar, Tholos, Temple front columns & South Gym portico!
     for (const [cx, cz] of COLUMN_POSITIONS) {
-      if (cx === -21.5 && cz === -38.0) {
-        // Temple Precinct Great Sacrificial Altar
-        this.colliders.push({ x: cx, z: cz, r: 1.55, yMin: -0.5, yMax: 2.5 });
-      } else if (cx === -16.8 && cz === -31.6) {
-        // Temple Precinct Open-Roofed Quadrangular Monument
-        this.colliders.push({ x: cx, z: cz, r: 1.8, yMin: -0.5, yMax: 3.8 });
-      } else if (cx === 6.5 && cz === -26.5) {
-        // Freestanding Corinthian Tholos in NE Civic Plaza
-        this.colliders.push({ x: cx, z: cz, r: 2.9, yMin: -0.5, yMax: 6.5 });
+      if (cx === -22.0 && cz === -38.0) {
+        // Temple Precinct Great Sacrificial Altar (Y = Y_TEMPLE_COURT = +1.15m)
+        this.colliders.push({ x: cx, z: cz, r: 1.55, yMin: Y_TEMPLE_COURT - 0.5, yMax: Y_TEMPLE_COURT + 2.5 });
+      } else if (cx === 9.5 && cz === -32.0) {
+        // Freestanding Corinthian Tholos center in NE Civic Plaza (9.5, -32.0)
+        this.colliders.push({ x: cx, z: cz, r: 3.1, yMin: Y_TEMPLE_COURT - 0.5, yMax: Y_TEMPLE_COURT + 6.5 });
       } else {
-        // Great Bath 12 stepped masonry piers
-        this.colliders.push({ x: cx, z: cz, r: 0.62, yMin: -0.5, yMax: 6.0 });
+        // Great Bath 12 stepped masonry piers (6 North, 6 South at Z = +/-5.85)
+        this.colliders.push({ x: cx, z: cz, r: 0.62, yMin: -0.5, yMax: 4.5 });
         this.addContactShadow(cx, UPPER_Y, cz, 0.86, 0.86);
       }
     }
 
-    // Great Bath North Central Drinking Pedestal (modeled inside as_great_bath.glb)
-    this.colliders.push({ x: 0.0, z: -5.35, r: 0.72, yMin: -0.5, yMax: 2.5 });
+    // Great Bath North Central Drinking Pedestal (0.0, -5.85)
+    this.colliders.push({ x: 0.0, z: -5.85, r: 0.68, yMin: -0.5, yMax: 2.5 });
 
-    // Temple of Sulis Minerva raised front portico columns & side return columns (Y = 2.2m podium!)
-    for (const fz of [-41.7, -39.25, -36.75, -34.3]) {
-      this.colliders.push({ x: -32.0, z: fz, r: 0.44, yMin: 1.5, yMax: 9.5 });
+    // Temple of Sulis Minerva raised front portico columns & side return columns (Y = Y_TEMPLE_PODIUM = +3.35m!)
+    for (const fz of [-42.2, -39.4, -36.6, -33.8]) {
+      this.colliders.push({ x: -32.6, z: fz, r: 0.44, yMin: Y_TEMPLE_PODIUM - 0.4, yMax: Y_TEMPLE_PODIUM + 4.5 });
     }
-    this.colliders.push({ x: -33.9, z: -41.7, r: 0.44, yMin: 1.5, yMax: 9.5 });
-    this.colliders.push({ x: -33.9, z: -34.3, r: 0.44, yMin: 1.5, yMax: 9.5 });
+    this.colliders.push({ x: -34.5, z: -42.2, r: 0.44, yMin: Y_TEMPLE_PODIUM - 0.4, yMax: Y_TEMPLE_PODIUM + 4.5 });
+    this.colliders.push({ x: -34.5, z: -33.8, r: 0.44, yMin: Y_TEMPLE_PODIUM - 0.4, yMax: Y_TEMPLE_PODIUM + 4.5 });
 
-    // Temple Sanctuary Outer U-Peristyle columns (North Z=-51.75, West X=-49.75, South Z=-28.45)
-    for (const cx of [-49.75, -46.75, -43.75, -40.75, -37.75, -34.75, -31.75, -28.75, -26.05, -23.45, -20.75, -17.75]) {
-      this.colliders.push({ x: cx, z: -51.75, r: 0.30, yMin: -0.5, yMax: 5.0 });
-    }
-    for (const cz of [-48.84, -45.93, -43.02, -40.11, -37.2, -34.29, -31.38]) {
-      this.colliders.push({ x: -49.75, z: cz, r: 0.30, yMin: -0.5, yMax: 5.0 });
-    }
-    for (const cx of [-49.75, -46.8, -43.85, -40.9, -37.95, -35.0, -32.05, -29.1]) {
-      this.colliders.push({ x: cx, z: -28.45, r: 0.30, yMin: -0.5, yMax: 5.0 });
+    // South Outdoor Roman Gym (Palaestra) Dwarf-Wall Colonnade (Z = 18.3, X = -11.5..+29.5)
+    for (let cx = -11.5; cx <= 29.6; cx += 3.4) {
+      this.colliders.push({ x: Number(cx.toFixed(2)), z: 18.3, r: 0.30, yMin: -0.5, yMax: 3.5 });
     }
 
-    // South Outdoor Roman Gym (Palaestra) Shaded Portico 12 fluted columns (X = -12.1..+23.1, Z = 16.85)
-    for (let i = 0; i < 12; i++) {
-      this.colliders.push({ x: -12.1 + i * 3.2, z: 16.85, r: 0.30, yMin: -0.5, yMax: 4.0 });
-    }
-
-    // 2. Sculpted Classical Marble Statues & Imperial Busts (strictly clear of Blender-modeled benches & niches!)
+    // 2. Sculpted Classical Marble Statues & Imperial Busts (strictly clear of all 29 v3 openings & pool rims!)
     const statues: Array<{ x: number; y: number; z: number; rotY: number; bust?: boolean; scale?: number }> = [
-      // Circular Bath NW corner classical statue
-      { x: -23.2, y: 0.0, z: -6.2, rotY: Math.PI * 0.25, scale: 0.85 },
-      // Lucas Bath West schola classical statue
-      { x: 15.1, y: 0.0, z: -6.78, rotY: Math.PI / 2, scale: 0.82 },
-      // Great Bath East & West portal-flanking Imperial busts
-      { x: -13.1, y: 0.0, z: -3.65, rotY: Math.PI / 2, bust: true, scale: 0.92 },
-      { x: 13.1, y: 0.0, z: -3.65, rotY: -Math.PI / 2, bust: true, scale: 0.92 },
+      // Circular Bath NW corner classical statue (clear of R=4.25 pool & D5/D6/D7)
+      { x: -26.8, y: UPPER_Y, z: -5.2, rotY: Math.PI * 0.25, scale: 0.85 },
+      // Lucas Bath NW schola classical statue (clear of pool 19.6..25.1 & D3 at Z=-9.6..-6.8)
+      { x: 18.0, y: UPPER_Y, z: -5.2, rotY: Math.PI * 0.25, scale: 0.82 },
+      // Great Bath solid West & East center walls Imperial busts (clear of corner portals D1-D4!)
+      { x: -15.7, y: UPPER_Y, z: 0.0, rotY: Math.PI / 2, bust: true, scale: 0.92 },
+      { x: 15.7, y: UPPER_Y, z: 0.0, rotY: -Math.PI / 2, bust: true, scale: 0.92 },
     ];
     for (const st of statues) {
       const m = this.assets.cloneModel(st.bust ? 'bust_imperial' : 'statue_classical');
@@ -1773,14 +1707,15 @@ export class BathhouseWorld {
       this.colliders.push({ x: st.x, z: st.z, r: 0.45, yMin: st.y - 0.4, yMax: st.y + 2.5 });
     }
 
-    // 3. Gaius's Bathmaster Desk, Ledger Scroll & Bust inside Great Bath NORTH-Central Exedra (GAIUS_DAIS!)
+    // 3. Gaius's Bathmaster Desk, Ledger Scroll & Bust inside Great Bath North-Central Alcove (GAIUS_DAIS!)
+    // Leaves Cubby Rack #0 at (-2.0, -12.5) and Gaius at (0.2, topY, -11.8) completely unobstructed!
     const daisBust = this.assets.cloneModel('bust_imperial');
-    daisBust.position.set(1.75, GAIUS_DAIS.topY, -10.65);
+    daisBust.position.set(2.55, GAIUS_DAIS.topY, -12.45);
     daisBust.rotation.y = -Math.PI * 0.22;
     this.upperGroup.add(daisBust);
 
     const desk = this.assets.cloneModel('linen_stand');
-    desk.position.set(-1.35, GAIUS_DAIS.topY, -10.35);
+    desk.position.set(1.45, GAIUS_DAIS.topY, -11.95);
     desk.rotation.y = 0; // faces South (+Z) overlooking the Great Bath!
     for (let i = 0; i < 3; i++) {
       const t = desk.getObjectByName(`TowelStack_${i}`);
@@ -1788,11 +1723,11 @@ export class BathhouseWorld {
     }
     this.upperGroup.add(desk);
     const ledgerScroll = this.assets.cloneModel('contract_scroll');
-    ledgerScroll.position.set(-1.35, GAIUS_DAIS.topY + 0.98, -10.35);
+    ledgerScroll.position.set(1.45, GAIUS_DAIS.topY + 0.98, -11.95);
     this.upperGroup.add(ledgerScroll);
-    this.colliders.push({ x: -1.35, z: -10.35, r: 0.55, yMin: 0, yMax: 2.0 });
+    this.colliders.push({ x: 1.45, z: -11.95, r: 0.55, yMin: 0, yMax: 2.0 });
 
-    // 4. Apodyterium Wooden Cubby Racks (Great Bath North Exedra + Women's East Changing Room D)
+    // 4. Apodyterium Wooden Cubby Racks (Great Bath North Alcove + Women's East Apodyterium Room D)
     let slotCounter = 0;
     for (const rackSpec of CUBBY_RACKS) {
       const onDais =
@@ -1853,14 +1788,14 @@ export class BathhouseWorld {
       }
     }
 
-    // 5. Campanian Oil & Strigil Grooming Alcoves (Women's East Tepidarium E + Men's West Tepidarium L)
-    // Position every oil amphora cleanly INWARD toward room center relative to alc.rotY (never into walls!)
+    // 5. Campanian Oil & Strigil Grooming Alcoves on Raised Hypocaust Floors (alc.y = Y_HYP_FLOOR = +0.65m!)
     for (const alc of OIL_ALCOVES) {
+      const ay = alc.y;
       const bench = this.assets.cloneModel('bench_marble');
-      bench.position.set(alc.benchX, UPPER_Y, alc.benchZ);
+      bench.position.set(alc.benchX, ay, alc.benchZ);
       bench.rotation.y = alc.rotY;
       this.upperGroup.add(bench);
-      this.addContactShadow(alc.benchX, UPPER_Y, alc.benchZ, 0.55, 1.15);
+      this.addContactShadow(alc.benchX, ay, alc.benchZ, 0.55, 1.15);
 
       const fwdX = Math.sin(alc.rotY); // -1 (West) in Room E, +1 (East) in Room L -> strictly INWARD!
       const fwdZ = Math.cos(alc.rotY);
@@ -1869,10 +1804,10 @@ export class BathhouseWorld {
       const amphZ = alc.benchZ + fwdZ * 0.68 + sideSign * 0.68;
 
       const amphora = this.assets.cloneModel('amphora_oil');
-      amphora.position.set(amphX, UPPER_Y, amphZ);
+      amphora.position.set(amphX, ay, amphZ);
       this.upperGroup.add(amphora);
-      this.addContactShadow(amphX, UPPER_Y, amphZ, 0.42, 0.42);
-      this.colliders.push({ x: amphX, z: amphZ, r: 0.40, yMin: -0.5, yMax: 1.3 });
+      this.addContactShadow(amphX, ay, amphZ, 0.42, 0.42);
+      this.colliders.push({ x: amphX, z: amphZ, r: 0.40, yMin: ay - 0.5, yMax: ay + 1.3 });
 
       const glow = new THREE.Mesh(
         new THREE.RingGeometry(0.18, 0.28, 16),
@@ -1884,7 +1819,7 @@ export class BathhouseWorld {
         })
       );
       glow.rotation.x = -Math.PI / 2;
-      glow.position.set(amphX, 0.86, amphZ);
+      glow.position.set(amphX, ay + 0.86, amphZ);
       glow.visible = false;
       this.upperGroup.add(glow);
 
@@ -1900,36 +1835,36 @@ export class BathhouseWorld {
         id: alc.id,
         kind: 'oil_amphora',
         label: 'Campanian Bath Oil Amphora',
-        position: new THREE.Vector3(amphX, 0.75, amphZ),
+        position: new THREE.Vector3(amphX, ay + 0.75, amphZ),
         radius: 2.2,
         refId: alc.id,
       });
     }
 
-    // 6. Linen Service Stands (Great Bath + Women's East Changing Room D) & Carved Roman Labrum Rinse Basin
+    // 6. Linen Service Stands (Great Bath East Ambulatory + Women's Apodyterium Room D) & Carved Marble Labrum
     const atriumStand = this.assets.cloneModel('linen_stand');
-    atriumStand.position.set(12.2, UPPER_Y, 4.4);
+    atriumStand.position.set(15.4, UPPER_Y, 3.6);
     atriumStand.rotation.y = -Math.PI / 2;
     this.upperGroup.add(atriumStand);
     for (let i = 0; i < 3; i++) {
       const t = atriumStand.getObjectByName(`TowelStack_${i}`);
       if (t) this.atriumLinenStacks.push(t);
     }
-    this.addContactShadow(12.2, UPPER_Y, 4.4, 0.92, 0.62);
-    this.colliders.push({ x: 12.2, z: 4.4, r: 0.62, yMin: -0.5, yMax: 1.5 });
+    this.addContactShadow(15.4, UPPER_Y, 3.6, 0.92, 0.62);
+    this.colliders.push({ x: 15.4, z: 3.6, r: 0.62, yMin: -0.5, yMax: 1.5 });
 
     const tepStand = this.assets.cloneModel('linen_stand');
-    tepStand.position.set(28.0, UPPER_Y, 11.4);
-    tepStand.rotation.y = 0;
+    tepStand.position.set(32.8, UPPER_Y, 10.4);
+    tepStand.rotation.y = Math.PI;
     this.upperGroup.add(tepStand);
     for (let i = 0; i < 3; i++) {
       const t = tepStand.getObjectByName(`TowelStack_${i}`);
       if (t) this.tepidariumLinenStacks.push(t);
     }
-    this.addContactShadow(28.0, UPPER_Y, 11.4, 0.92, 0.62);
-    this.colliders.push({ x: 28.0, z: 11.4, r: 0.62, yMin: -0.5, yMax: 1.5 });
+    this.addContactShadow(32.8, UPPER_Y, 10.4, 0.92, 0.62);
+    this.colliders.push({ x: 32.8, z: 10.4, r: 0.62, yMin: -0.5, yMax: 1.5 });
 
-    // Classical Lathe Marble Labrum Rinse Basin on Great Bath East Schola (10.85, 0, 2.4)
+    // Classical Lathe Marble Labrum Rinse Basin on Great Bath East Ambulatory (13.8, 0, 1.8)
     const labrumProfile = [
       new THREE.Vector2(0.01, 0.0),
       new THREE.Vector2(0.32, 0.0),
@@ -1950,7 +1885,7 @@ export class BathhouseWorld {
       new THREE.LatheGeometry(labrumProfile, 24),
       this.assets.materials.polishedMarble
     );
-    labrumMesh.position.set(10.85, 0.0, 2.4);
+    labrumMesh.position.set(13.8, UPPER_Y, 1.8);
     labrumMesh.castShadow = true;
     labrumMesh.receiveShadow = true;
     const labrumRim = new THREE.Mesh(
@@ -1958,54 +1893,52 @@ export class BathhouseWorld {
       this.assets.materials.antiqueBronze
     );
     labrumRim.rotation.x = Math.PI / 2;
-    labrumRim.position.set(10.85, 0.90, 2.4);
+    labrumRim.position.set(13.8, 0.90, 1.8);
     const basinWater = new THREE.Mesh(
       new THREE.CircleGeometry(0.42, 20),
       new THREE.MeshStandardMaterial({ color: 0x26826d, roughness: 0.14, metalness: 0.12 })
     );
     basinWater.rotation.x = -Math.PI / 2;
-    basinWater.position.set(10.85, 0.85, 2.4);
+    basinWater.position.set(13.8, 0.85, 1.8);
     this.upperGroup.add(labrumMesh, labrumRim, basinWater);
-    this.addContactShadow(10.85, UPPER_Y, 2.4, 0.62, 0.62);
-    this.colliders.push({ x: 10.85, z: 2.4, r: 0.52, yMin: -0.5, yMax: 1.3 });
+    this.addContactShadow(13.8, UPPER_Y, 1.8, 0.62, 0.62);
+    this.colliders.push({ x: 13.8, z: 1.8, r: 0.52, yMin: -0.5, yMax: 1.3 });
 
-    // 7. Bronze Pool Skimmer resting along the Great Bath SW Schola
+    // 7. Bronze Pool Skimmer resting along the Great Bath SW Ambulatory (-14.6, 0.72, 4.8)
     const skimmer = this.assets.cloneModel('tool_skimmer');
-    skimmer.position.set(-12.35, 0.72, 5.2);
+    skimmer.position.set(-14.6, 0.72, 4.8);
     skimmer.rotation.x = Math.PI * 0.44;
     skimmer.rotation.z = 0.18;
     this.upperGroup.add(skimmer);
     this.skimmerWorldMesh = skimmer;
 
-    // 8. West Caldarium Bronze Steam Damper Vent (-38.8, 1.65, 6.2, facing East +X)
+    // 8. West Caldarium Bronze Steam Damper Vent (-44.1, Y_HYP_FLOOR + 1.5, 9.5, facing East +X)
     const damper = this.assets.cloneModel('steam_damper');
-    damper.position.set(-38.8, 1.65, 6.2);
+    damper.position.set(-44.1, Y_HYP_FLOOR + 1.5, 9.5);
     damper.rotation.y = Math.PI / 2;
     this.upperGroup.add(damper);
     this.damperLever = damper.getObjectByName('DamperLever') ?? undefined;
 
-    // 9. Standing Roman Iron Braziers + Flickering HDR Flames (aligned 1:1 to v2 lightingShader.ts firelights!)
+    // 9. Grounded Standing Roman Iron Braziers + Flickering HDR Flames (aligned 1:1 to v3 lightingShader.ts!)
     const braziers: Array<[number, number, number]> = [
-      // Great Bath Hall 4 corners + Gaius North Dais flanker
-      [-11.4, UPPER_Y, -6.4],
-      [ 11.4, UPPER_Y, -6.4],
-      [-11.4, UPPER_Y,  6.4],
-      [ 11.4, UPPER_Y,  6.4],
-      [ 1.95, GAIUS_DAIS.topY, -9.45],
-      // Sacred Spring East Viewing Gallery & South Vaulted Passage (tucked cleanly beside walls)
-      [-14.35, UPPER_Y, -18.0],
-      [-19.6, UPPER_Y, -11.35],
-      // Temple of Sulis Minerva Cella flanking the gilded cult statue (-39.8, 2.2, -38.0)
-      [-38.0, 2.2, -39.15],
-      [-38.0, 2.2, -36.85],
-      // Men's West Suite: Tepidarium L, SW Domed Laconicum central brazier & West Caldarium O/P
-      [-28.6, UPPER_Y, 2.0],
-      [-29.0, UPPER_Y, 8.8],
-      [-36.0, UPPER_Y, 8.2],
-      // Women's East Suite: Caldarium F & Tepidarium E (framing the Hippocamp Mosaic without covering it!)
-      [ 30.5, UPPER_Y, -3.0],
-      [ 27.55, UPPER_Y, 2.55],
-      [ 27.55, UPPER_Y, 5.65],
+      // Great Bath Hall 4 corners + Gaius North Alcove flanker
+      [-13.4, UPPER_Y, -6.8],
+      [ 13.4, UPPER_Y, -6.8],
+      [-13.4, UPPER_Y,  6.8],
+      [ 13.4, UPPER_Y,  6.8],
+      [  2.4, GAIUS_DAIS.topY, -10.9],
+      // Sacred Spring South Viewing Passage (clear of D1 & W3 viewing windows)
+      [-26.4, UPPER_Y, -8.4],
+      // Temple of Sulis Minerva Pronaos flanking Cella threshold P0 (Y = Y_TEMPLE_PODIUM = +3.35m)
+      [-34.2, Y_TEMPLE_PODIUM, -39.8],
+      [-34.2, Y_TEMPLE_PODIUM, -36.2],
+      // Men's West Suite (Room L, Circular Laconicum M & West Caldarium O/P at Y_HYP_FLOOR = +0.65m)
+      [-30.5, Y_HYP_FLOOR,  3.2],
+      [-35.2, Y_HYP_FLOOR, 13.7],
+      [-41.5, Y_HYP_FLOOR, 10.8],
+      // Women's East Suite (Room F Caldarium & Room E Tepidarium at Y_HYP_FLOOR = +0.65m)
+      [ 38.6, Y_HYP_FLOOR, -4.2],
+      [ 30.2, Y_HYP_FLOOR,  2.8],
     ];
     for (const [bx, by, bz] of braziers) {
       const br = this.assets.cloneModel('brazier_iron');
@@ -2016,51 +1949,12 @@ export class BathhouseWorld {
       this.colliders.push({ x: bx, z: bz, r: 0.34, yMin: by - 0.5, yMax: by + 1.5 });
     }
 
-    // Sacred Flame burning atop the bronze fire-bowl of the Temple Sacrificial Altar (-21.5, 2.22, -38.0)!
-    this.addFlameBillboard(-21.5, 2.22, -38.0, 0.58, false);
-    this.addFlameBillboard(-21.45, 2.15, -37.95, 0.42, false);
+    // Sacred Flame burning atop the bronze fire-bowl of the Temple Sacrificial Altar (-22.0, Y_TEMPLE_COURT + 2.15, -38.0)!
+    this.addFlameBillboard(-22.0, Y_TEMPLE_COURT + 2.15, -38.0, 0.58, false);
+    this.addFlameBillboard(-21.95, Y_TEMPLE_COURT + 2.08, -37.95, 0.42, false);
 
-    // Hanging Roman Bronze Oil Lamps suspended cleanly from solid aisle ceilings, vault cornices & timber beams
-    const lamps: Array<[number, number, number, number]> = [
-      // Great Bath North & South side aisle quarter-vaults
-      [-8.0, 6.85, -6.9, 1.0],
-      [ 8.0, 6.85, -6.9, 1.0],
-      [-8.0, 6.85,  6.9, 1.0],
-      [ 8.0, 6.85,  6.9, 1.0],
-      // Sacred Spring South Vaulted Viewing Passage
-      [-22.2, 6.25, -10.3, 0.92],
-      [-16.2, 6.25, -10.3, 0.92],
-      // Circular Bath (Frigidarium) vault springing cornices
-      [-23.6, 6.75, -1.4, 0.95],
-      [-15.0, 6.75, -1.4, 0.95],
-      // Lucas Bath vault springing cornices
-      [15.0, 7.35, -3.2, 0.95],
-      [15.0, 7.35,  3.2, 0.95],
-      [23.7, 7.35, -3.2, 0.95],
-      [23.7, 7.35,  3.2, 0.95],
-      // Women's East Tepidarium E & Changing Room D exposed beams
-      [28.0, 5.35, 1.35, 0.85],
-      [33.0, 5.35, 6.85, 0.85],
-      [28.4, 4.46, 10.6, 0.80],
-      [32.8, 4.46, 10.6, 0.80],
-      // South Gym Shaded Portico cedar tie-beams
-      [-6.0, 3.44, 18.4, 0.72],
-      [ 4.0, 3.44, 18.4, 0.72],
-      [14.0, 3.44, 18.4, 0.72],
-    ];
-    for (const [lx, ly, lz, sc] of lamps) {
-      this.placeOilLamp(lx, ly, lz, sc, false);
-    }
-
+    // Stage 1 Cutaway Mode (no roofs yet): skip floating roof-level hanging oil lamps so ZERO lamps float above cutaway walls!
     this.syncLinenVisuals();
-  }
-
-  private placeOilLamp(x: number, ceilY: number, z: number, scale = 1.0, isSub = false): void {
-    const lamp = this.assets.cloneModel('oil_lamp_hanging');
-    lamp.position.set(x, ceilY, z);
-    lamp.scale.setScalar(scale);
-    (isSub ? this.subGroup : this.upperGroup).add(lamp);
-    this.addFlameBillboard(x, ceilY - 0.96 * scale, z, 0.25 * scale, isSub);
   }
 
   private buildAtmosphericEffects(): void {
@@ -2071,60 +1965,36 @@ export class BathhouseWorld {
     this.dustMotes = new SunlitDustMotes(180, softParticleTex);
     this.upperGroup.add(this.dustMotes.points);
 
-    // Subterranean Dual Praefurnium Furnace roaring fire tongues (West SW & East NE!)
-    this.addFlameBillboard(-37.4, SUB_Y + 0.92, 8.5, 0.72, true);
-    this.addFlameBillboard(30.5, SUB_Y + 0.92, -9.0, 0.72, true);
+    // Exterior Sunken Staff Furnace roaring fire tongues (SW Furnace S2 & NE Furnace S1!)
+    this.addFlameBillboard(-46.85, Y_FURNACE_W + 0.92, 11.2, 0.72, true);
+    this.addFlameBillboard(34.3, Y_FURNACE_E + 0.95, -10.0, 0.72, true);
 
-    // Volumetric Clerestory & Oculus Sunlight Shafts across Aquae Sulis!
-    const addShaft = (topX: number, topY: number, topZ: number, rTop: number, rBot: number, len: number) => {
-      const mat = createGodRayMaterial();
-      const geo = new THREE.CylinderGeometry(rTop, rBot, len, 18, 1, true);
-      const mesh = new THREE.Mesh(geo, mat);
-      this.upperGroup.add(mesh);
-      this.godRayShafts.push({ mesh, mat, topPos: new THREE.Vector3(topX, topY, topZ), len });
-    };
+    // Stage 1 Cutaway Mode (no roofs yet): skip ceiling god-ray shafts so ZERO light cylinders float above cutaway walls!
 
-    // Great Bath Hall soaring South clerestory arched window sunbeams plunging diagonally onto the emerald pool!
-    addShaft(-8.0, 10.1, 4.9, 1.05, 1.95, 11.4);
-    addShaft(-4.0, 10.1, 4.9, 1.15, 2.05, 11.4);
-    addShaft( 0.0, 10.1, 4.9, 1.15, 2.05, 11.4);
-    addShaft( 4.0, 10.1, 4.9, 1.15, 2.05, 11.4);
-    addShaft( 8.0, 10.1, 4.9, 1.05, 1.95, 11.4);
-    // Circular Bath (Frigidarium) barrel-vault skylight shaft
-    addShaft(-19.3, 10.2, -1.4, 1.15, 2.1, 11.2);
-    // Women's Lucas Bath barrel-vault skylight shaft
-    addShaft(19.3, 11.0, 0.0, 1.2, 2.2, 12.0);
-    // Men's SW Circular Domed Laconicum central oculus shaft!
-    addShaft(-29.0, 7.6, 8.8, 0.75, 1.48, 8.2);
-    // Men's West Caldarium Diocletian thermal window shaft
-    addShaft(-35.5, 9.8, 8.0, 1.15, 2.15, 10.8);
-    // Women's East Suite Diocletian thermal window shaft
-    addShaft(30.5, 9.8, 4.1, 1.15, 2.15, 10.8);
-
-    // 1. Iconic gentle geothermal steam drifting across the emerald Great Bath water!
+    // 1. Iconic gentle geothermal steam drifting across the 23.6m emerald Great Bath water!
     this.greatBathSteam = new SteamField(
       this.assets.steamPuffTex,
-      { minX: -9.2, maxX: 9.2, minZ: -4.2, maxZ: 4.2, baseY: 0.02 },
-      18,
+      { minX: -11.0, maxX: 11.0, minZ: -4.8, maxZ: 4.8, baseY: 0.02 },
+      20,
       2.6,
       [2.4, 4.2]
     );
     this.upperGroup.add(this.greatBathSteam.group);
 
-    // 2. Dense billowing 46°C geothermal steam inside the arched Sacred Spring (King's Spring)!
+    // 2. Dense billowing 46°C geothermal steam over the Irregular Octagonal Sacred Spring (Y = +0.65m)!
     this.sacredSpringSteam = new SteamField(
       this.assets.steamPuffTex,
-      { minX: -23.4, maxX: -15.8, minZ: -21.8, maxZ: -14.4, baseY: -0.1 },
-      22,
+      { minX: -30.0, maxX: -15.2, minZ: -22.2, maxZ: -12.4, baseY: Y_SPRING_WATER + 0.10 },
+      26,
       4.4,
-      [2.6, 4.4]
+      [2.8, 4.6]
     );
     this.upperGroup.add(this.sacredSpringSteam.group);
 
-    // 3. Thick Men's Caldarium & SW Laconicum steam clouds (stealth shroud!)
+    // 3. Thick Men's West Heated Suite & SW Laconicum steam clouds (stealth shroud at Y_HYP_FLOOR!)
     this.caldariumSteam = new SteamField(
       this.assets.steamPuffTex,
-      { minX: -38.5, maxX: -25.5, minZ: -6.5, maxZ: 11.2, baseY: 0.15 },
+      { minX: -44.2, maxX: -28.8, minZ: -5.4, maxZ: 14.8, baseY: Y_HYP_FLOOR + 0.15 },
       38,
       3.8,
       [2.6, 4.6]
@@ -2134,14 +2004,14 @@ export class BathhouseWorld {
     // 4. Warm thermal wisps rising over the Lucas Bath & Women's East Heated Suite
     this.tepidariumSteam = new SteamField(
       this.assets.steamPuffTex,
-      { minX: 17.2, maxX: 35.2, minZ: -9.5, maxZ: 6.0, baseY: 0.10 },
-      22,
+      { minX: 20.0, maxX: 39.8, minZ: -11.0, maxZ: 5.8, baseY: Y_HYP_FLOOR + 0.08 },
+      24,
       2.8,
       [2.0, 3.4]
     );
     this.upperGroup.add(this.tepidariumSteam.group);
 
-    // Subterranean SW West Praefurnium Furnace Rising Ember Sparks
+    // Exterior SW West Furnace (S2) Rising Ember Sparks
     const sparkCount = 42;
     this.sparkPositions = new Float32Array(sparkCount * 3);
     this.sparkPhases = new Float32Array(sparkCount);
@@ -2170,15 +2040,15 @@ export class BathhouseWorld {
         id: 'damper_caldarium',
         kind: 'damper',
         label: 'West Caldarium Steam Damper Vent',
-        position: new THREE.Vector3(-38.8, 1.65, 6.2),
+        position: new THREE.Vector3(-44.1, Y_HYP_FLOOR + 1.5, 9.5),
         radius: 2.5,
         refId: 'caldarium',
       },
       {
         id: 'furnace_firebox',
         kind: 'furnace',
-        label: 'SW West Praefurnium Furnace Firebox',
-        position: new THREE.Vector3(-36.9, SUB_Y + 0.95, 8.5),
+        label: 'SW West Furnace Firebox (S2)',
+        position: new THREE.Vector3(-47.05, Y_FURNACE_W + 0.95, 11.2),
         radius: 2.9,
         refId: 'furnace',
       },
@@ -2186,15 +2056,15 @@ export class BathhouseWorld {
         id: 'furnace_bellows',
         kind: 'bellows',
         label: 'Hypocaust Draft Bellows',
-        position: new THREE.Vector3(-37.2, SUB_Y + 0.9, 6.95),
-        radius: 2.4,
+        position: new THREE.Vector3(-46.35, Y_FURNACE_W + 0.9, 12.38),
+        radius: 2.5,
         refId: 'bellows',
       },
       {
         id: 'praefurnium_woodpile',
         kind: 'woodpile',
         label: 'Oak Firewood Stack',
-        position: new THREE.Vector3(-34.8, SUB_Y + 0.5, 5.2),
+        position: new THREE.Vector3(-48.4, Y_FURNACE_W + 0.5, 8.8),
         radius: 2.4,
         refId: 'woodpile',
       },
@@ -2202,15 +2072,15 @@ export class BathhouseWorld {
         id: 'linen_stand_atrium',
         kind: 'linen_stand',
         label: 'Great Bath Linen Service Stand',
-        position: new THREE.Vector3(12.0, 0.9, 4.4),
+        position: new THREE.Vector3(15.4, 0.9, 3.6),
         radius: 2.35,
         refId: 'atrium',
       },
       {
         id: 'linen_stand_tepidarium',
         kind: 'linen_stand',
-        label: "Women's Wing Linen Service Stand",
-        position: new THREE.Vector3(28.0, 0.9, 11.4),
+        label: "Women's Apodyterium Linen Stand (Room D)",
+        position: new THREE.Vector3(32.8, 0.9, 10.4),
         radius: 2.35,
         refId: 'tepidarium',
       },
@@ -2218,7 +2088,7 @@ export class BathhouseWorld {
         id: 'atrium_wash_basin',
         kind: 'wash_basin',
         label: 'Marble Labrum Rinse Basin',
-        position: new THREE.Vector3(10.85, 0.85, 2.4),
+        position: new THREE.Vector3(13.8, 0.85, 1.8),
         radius: 2.25,
         refId: 'wash_basin',
       },
@@ -2226,7 +2096,7 @@ export class BathhouseWorld {
         id: 'atrium_skimmer_rack',
         kind: 'skimmer_rack',
         label: 'Bronze Pool Skimmer',
-        position: new THREE.Vector3(-12.35, 0.9, 5.2),
+        position: new THREE.Vector3(-14.6, 0.9, 4.8),
         radius: 2.25,
         refId: 'skimmer',
       },
@@ -2234,7 +2104,7 @@ export class BathhouseWorld {
         id: 'praefurnium_contracts',
         kind: 'contract_table',
         label: 'Wax-Sealed Roman Contract',
-        position: new THREE.Vector3(-27.0, SUB_Y + 1.0, 6.18),
+        position: new THREE.Vector3(-48.2, Y_FURNACE_W + 1.0, 13.98),
         radius: 2.35,
         refId: 'contract',
       },
@@ -2242,7 +2112,7 @@ export class BathhouseWorld {
         id: 'praefurnium_hemlock',
         kind: 'hemlock_stash',
         label: 'Hidden Hemlock Apothecary Phial',
-        position: new THREE.Vector3(-27.48, SUB_Y + 1.0, 6.24),
+        position: new THREE.Vector3(-48.68, Y_FURNACE_W + 1.0, 14.02),
         radius: 2.2,
         refId: 'hemlock',
       }
@@ -2253,7 +2123,7 @@ export class BathhouseWorld {
         id: `pool_${p.id}`,
         kind: 'pool',
         label: p.name,
-        position: new THREE.Vector3((p.minX + p.maxX) * 0.5, 0.0, (p.minZ + p.maxZ) * 0.5),
+        position: new THREE.Vector3((p.minX + p.maxX) * 0.5, p.waterY + 0.2, (p.minZ + p.maxZ) * 0.5),
         radius: Math.max(p.maxX - p.minX, p.maxZ - p.minZ) * 0.62 + 1.4,
         refId: p.id,
       });
@@ -2359,10 +2229,10 @@ export class BathhouseWorld {
   }
 
   public isDoorBlocking(x: number, z: number, nextX: number, nextZ: number, y: number): boolean {
-    if (y < -1.0) return false;
     for (const d of this.doors.values()) {
       if (d.open && d.angle > 0.65) continue;
       if (d.spec.isEntranceGate) continue;
+      if (Math.abs(y - d.spec.y) > 1.65) continue;
       const sx = d.spec.x;
       const sz = d.spec.z;
       const halfW = d.spec.width * 0.55;
@@ -2387,7 +2257,7 @@ export class BathhouseWorld {
     focusPos?: THREE.Vector3,
     roomId: RoomId = 'atrium'
   ): void {
-    // 0. Level & portal-aware wing + Somerset landscape visibility culling + dynamic shadow light toggling
+    // 0. Stage 1 Cutaway visibility + dynamic shadow focus
     const camY = focusPos ? focusPos.y : 0;
     const camX = focusPos ? focusPos.x : 0;
     const camZ = focusPos ? focusPos.z : 0;
@@ -2418,11 +2288,11 @@ export class BathhouseWorld {
       this.bellowsTop.rotation.x = Math.sin(this.bellowsPumpAnim * Math.PI) * 0.32;
     }
 
-    // 3. Dramatic Diurnal Sunlight (southern angle pours crisp shafts through Great Bath South clerestory & illuminates East-facing Bath Gorgon Pediment!)
+    // 3. Dramatic Diurnal Sunlight
     const sunArc = phase === 'dawn' ? 0.16 : phase === 'dusk' ? 0.90 : 0.22 + dayProgress * 0.66;
-    const sunDirX = Math.cos(sunArc * Math.PI) * 0.34 + 0.32; // Eastward bias illuminates the Temple of Sulis Minerva East facade & Gorgon Pediment!
+    const sunDirX = Math.cos(sunArc * Math.PI) * 0.34 + 0.32;
     const sunDirY = 0.78 + Math.sin(sunArc * Math.PI) * 0.14;
-    const sunDirZ = 0.36; // Southward angle sends dramatic shafts through the Great Bath South clerestory windows!
+    const sunDirZ = 0.36;
     this.sunDir.set(sunDirX, sunDirY, sunDirZ).normalize();
 
     this.tmpVecA.set(camX, 0, camZ);
@@ -2434,13 +2304,13 @@ export class BathhouseWorld {
       this.sunLight.color.setRGB(1.0, 0.84, 0.56);
       this.sunLight.intensity = 3.55;
       this.hemiLight.color.setRGB(0.52, 0.70, 0.94);
-      this.hemiLight.intensity = 0.26;
+      this.hemiLight.intensity = 0.32;
       sunStrength = 0.96;
     } else if (sunArc < 0.72) {
       this.sunLight.color.setRGB(1.0, 0.92, 0.76);
       this.sunLight.intensity = 3.9;
       this.hemiLight.color.setRGB(0.58, 0.76, 0.96);
-      this.hemiLight.intensity = 0.30;
+      this.hemiLight.intensity = 0.36;
       sunStrength = 1.08;
     } else {
       const duskT = Math.min(1, (sunArc - 0.72) / 0.28);
@@ -2448,7 +2318,7 @@ export class BathhouseWorld {
       this.sunLight.color.setRGB(1.0, 0.56 - duskT * 0.22, 0.30 - duskT * 0.14);
       this.sunLight.intensity = 2.6 - duskT * 1.9;
       this.hemiLight.color.setRGB(0.32, 0.42, 0.68);
-      this.hemiLight.intensity = 0.20 - duskT * 0.09;
+      this.hemiLight.intensity = 0.24 - duskT * 0.09;
       sunStrength = 0.75 - duskT * 0.55;
     }
 
@@ -2461,133 +2331,115 @@ export class BathhouseWorld {
 
     this.flameMat.uniforms.uTime.value = time;
 
-    // 5. Upper-level atmospheric shaders, River Avon, all 7 thermal pools, Sacred Spring & Latrine flush water (skipped underground!)
-    if (this.upperGroup.visible) {
-      this.skyDome.update(time, this.sunDir, sunArc);
-      this.dustMotes.update(time, quality !== 'low');
+    // 5. Atmospheric shaders, River Avon, all 7 thermal pools, Sacred Spring, Latrines & North Great Drain water
+    this.skyDome.update(time, this.sunDir, sunArc);
+    this.dustMotes.update(time, quality !== 'low');
 
-      const sunColor = this.sunLight.color;
-      const skyZenith = this.skyDome.material.uniforms.uZenithColor.value;
-      const skyHorizon = this.skyDome.material.uniforms.uHorizonColor.value;
+    const sunColor = this.sunLight.color;
+    const skyZenith = this.skyDome.material.uniforms.uZenithColor.value;
+    const skyHorizon = this.skyDome.material.uniforms.uHorizonColor.value;
 
-      if (this.riverAvonMat && this.landscapeGroup.visible) {
-        this.riverAvonMat.uniforms.uTime.value = time;
-        this.riverAvonMat.uniforms.uSunDir.value.copy(this.sunDir);
-        this.riverAvonMat.uniforms.uSunColor.value.copy(sunColor);
-        this.riverAvonMat.uniforms.uSkyColor.value.copy(skyZenith);
-        this.riverAvonMat.uniforms.uHorizonColor.value.copy(skyHorizon);
-      }
+    if (this.riverAvonMat && this.landscapeGroup.visible) {
+      this.riverAvonMat.uniforms.uTime.value = time;
+      this.riverAvonMat.uniforms.uSunDir.value.copy(this.sunDir);
+      this.riverAvonMat.uniforms.uSunColor.value.copy(sunColor);
+      this.riverAvonMat.uniforms.uSkyColor.value.copy(skyZenith);
+      this.riverAvonMat.uniforms.uHorizonColor.value.copy(skyHorizon);
+    }
 
-      for (const pr of this.pools.values()) {
-        pr.waterMat.uniforms.uTime.value = time;
-        pr.waterMat.uniforms.uClarity.value = pr.state.clarity / 100;
-        pr.waterMat.uniforms.uBlood.value = pr.state.bloodLevel / 100;
-        pr.waterMat.uniforms.uSunDir.value.copy(this.sunDir);
-        pr.waterMat.uniforms.uSunColor.value.copy(sunColor);
-        pr.waterMat.uniforms.uSkyColor.value.copy(skyZenith);
-        if (pr.valveWheel && pr.state.valveOpen && !pr.state.valveBroken) {
-          pr.valveWheel.rotation.z += dt * 0.45;
-        }
-        if (pr.waterJet) {
-          pr.waterJet.visible = pr.state.valveOpen && !pr.state.valveBroken;
-          if (pr.waterJet.visible) {
-            pr.waterJet.scale.x = 0.92 + Math.sin(time * 18) * 0.08;
-            pr.waterJet.scale.z = 0.92 + Math.cos(time * 16) * 0.08;
-          }
-        }
+    for (const pr of this.pools.values()) {
+      pr.waterMat.uniforms.uTime.value = time;
+      pr.waterMat.uniforms.uClarity.value = pr.state.clarity / 100;
+      pr.waterMat.uniforms.uBlood.value = pr.state.bloodLevel / 100;
+      pr.waterMat.uniforms.uSunDir.value.copy(this.sunDir);
+      pr.waterMat.uniforms.uSunColor.value.copy(sunColor);
+      pr.waterMat.uniforms.uSkyColor.value.copy(skyZenith);
+      if (pr.valveWheel && pr.state.valveOpen && !pr.state.valveBroken) {
+        pr.valveWheel.rotation.z += dt * 0.45;
       }
-
-      // Sacred Spring live animated thermal surface & overflow rush
-      this.sacredSpringWaterMat.uniforms.uTime.value = time;
-      this.sacredSpringWaterMat.uniforms.uSunDir.value.copy(this.sunDir);
-      this.sacredSpringWaterMat.uniforms.uSunColor.value.copy(sunColor);
-      this.sacredSpringWaterMat.uniforms.uSkyColor.value.copy(skyZenith);
-      if (this.springOverflowJet) {
-        this.springOverflowJet.scale.x = 0.90 + Math.sin(time * 20) * 0.10;
-        this.springOverflowJet.scale.z = 0.90 + Math.cos(time * 18) * 0.10;
-      }
-
-      // Flushed South Roman Latrines running water channel animation
-      if (this.latrineWaterMat && (isAerial || roomId === 'south_gym')) {
-        this.latrineWaterMat.uniforms.uTime.value = time * 1.45;
-        this.latrineWaterMat.uniforms.uSunDir.value.copy(this.sunDir);
-        this.latrineWaterMat.uniforms.uSunColor.value.copy(sunColor);
-        this.latrineWaterMat.uniforms.uSkyColor.value.copy(skyZenith);
-      }
-
-      // Align volumetric god-ray cylinders physically along the exact diagonal sunDir from every clerestory/oculus!
-      const rayOp = quality === 'low' ? 0.0 : (phase === 'dusk' ? 0.02 : 0.042) * (quality === 'medium' ? 0.75 : 1.0);
-      this.tmpVecB.copy(this.sunDir).negate();
-      for (const sh of this.godRayShafts) {
-        sh.mesh.visible = rayOp > 0.005;
-        if (!sh.mesh.visible) continue;
-        sh.mesh.position.copy(sh.topPos).addScaledVector(this.tmpVecB, sh.len * 0.5);
-        sh.mesh.quaternion.setFromUnitVectors(this.tmpUp, this.sunDir);
-        sh.mat.uniforms.uTime.value = time;
-        sh.mat.uniforms.uColor.value.copy(this.sunLight.color);
-        sh.mat.uniforms.uOpacity.value = rayOp;
-      }
-
-      const qScale = quality === 'high' ? 1.0 : quality === 'medium' ? 0.65 : 0.35;
-      this.greatBathSteam.group.visible =
-        isAerial || roomId === 'atrium' || roomId === 'frigidarium' || roomId === 'tepidarium' || roomId === 'south_gym';
-      this.sacredSpringSteam.group.visible =
-        isAerial || roomId === 'sacred_spring' || roomId === 'temple_precinct' || roomId === 'north_plaza' || roomId === 'atrium' || roomId === 'frigidarium';
-      this.caldariumSteam.group.visible = roomId === 'caldarium' || roomId === 'frigidarium';
-      this.tepidariumSteam.group.visible = roomId === 'tepidarium' || roomId === 'east_womens' || roomId === 'atrium';
-
-      if (this.greatBathSteam.group.visible) {
-        this.greatBathSteam.update(dt, this.climates.atrium.steamDensity, time, qScale);
-      }
-      if (this.sacredSpringSteam.group.visible) {
-        this.sacredSpringSteam.update(dt, this.climates.sacred_spring.steamDensity, time, qScale);
-      }
-      if (this.caldariumSteam.group.visible) {
-        this.caldariumSteam.update(dt, this.climates.caldarium.steamDensity, time, qScale);
-      }
-      if (this.tepidariumSteam.group.visible) {
-        const eastSteam = Math.max(this.climates.tepidarium.steamDensity, this.climates.east_womens.steamDensity);
-        this.tepidariumSteam.update(dt, eastSteam, time, qScale);
-      }
-
-      for (const alc of this.oilAlcoves) {
-        alc.poisonGlow.visible = alc.state.poisoned;
-        if (alc.state.poisoned) {
-          alc.poisonGlow.scale.setScalar(0.92 + Math.sin(time * 4.2) * 0.12);
+      if (pr.waterJet) {
+        pr.waterJet.visible = pr.state.valveOpen && !pr.state.valveBroken;
+        if (pr.waterJet.visible) {
+          pr.waterJet.scale.x = 0.92 + Math.sin(time * 18) * 0.08;
+          pr.waterJet.scale.z = 0.92 + Math.cos(time * 16) * 0.08;
         }
       }
     }
 
-    // 6. Subterranean Dual Praefurnium (West SW & East NE) furnace firelights & rising ember sparks
+    // Sacred Spring live animated irregular-octagonal thermal surface & East SLUICE -> ARCH overflow jet
+    this.sacredSpringWaterMat.uniforms.uTime.value = time;
+    this.sacredSpringWaterMat.uniforms.uSunDir.value.copy(this.sunDir);
+    this.sacredSpringWaterMat.uniforms.uSunColor.value.copy(sunColor);
+    this.sacredSpringWaterMat.uniforms.uSkyColor.value.copy(skyZenith);
+    if (this.springOverflowJet) {
+      this.springOverflowJet.scale.x = 0.90 + Math.sin(time * 20) * 0.10;
+      this.springOverflowJet.scale.z = 0.90 + Math.cos(time * 18) * 0.10;
+    }
+
+    // Sunken Flushed Roman Latrines running water channel animation
+    if (this.latrineWaterMat) {
+      this.latrineWaterMat.uniforms.uTime.value = time * 1.45;
+      this.latrineWaterMat.uniforms.uSunDir.value.copy(this.sunDir);
+      this.latrineWaterMat.uniforms.uSunColor.value.copy(sunColor);
+      this.latrineWaterMat.uniforms.uSkyColor.value.copy(skyZenith);
+    }
+
+    // Real Walkable North Great Drain running overflow channel animation
+    if (this.greatDrainWaterMat) {
+      this.greatDrainWaterMat.uniforms.uTime.value = time * 1.35;
+      this.greatDrainWaterMat.uniforms.uSunDir.value.copy(this.sunDir);
+      this.greatDrainWaterMat.uniforms.uSunColor.value.copy(sunColor);
+      this.greatDrainWaterMat.uniforms.uSkyColor.value.copy(skyZenith);
+    }
+
+    // Stage 1 Cutaway Mode: keep all 4 steam fields visible cleanly across open-top walls!
+    const qScale = quality === 'high' ? 1.0 : quality === 'medium' ? 0.65 : 0.35;
+    this.greatBathSteam.group.visible = true;
+    this.sacredSpringSteam.group.visible = true;
+    this.caldariumSteam.group.visible = true;
+    this.tepidariumSteam.group.visible = true;
+
+    this.greatBathSteam.update(dt, this.climates.atrium.steamDensity, time, qScale);
+    this.sacredSpringSteam.update(dt, this.climates.sacred_spring.steamDensity, time, qScale);
+    this.caldariumSteam.update(dt, this.climates.caldarium.steamDensity, time, qScale);
+    const eastSteam = Math.max(this.climates.tepidarium.steamDensity, this.climates.east_womens.steamDensity);
+    this.tepidariumSteam.update(dt, eastSteam, time, qScale);
+
+    for (const alc of this.oilAlcoves) {
+      alc.poisonGlow.visible = alc.state.poisoned;
+      if (alc.state.poisoned) {
+        alc.poisonGlow.scale.setScalar(0.92 + Math.sin(time * 4.2) * 0.12);
+      }
+    }
+
+    // 6. Exterior Sunken Dual Furnaces (S2 SW & S1 NE) firelights & rising ember sparks
     const flicker = 0.84 + Math.sin(time * 14.3) * 0.09 + Math.cos(time * 24.7) * 0.07;
     const eastFlicker = 0.84 + Math.sin(time * 13.1 + 1.8) * 0.09 + Math.cos(time * 22.3 + 0.9) * 0.07;
     this.assets.materials.emberGlow.emissiveIntensity = 0.8 + furnaceHeat * 4.6 * flicker;
 
-    if (this.subGroup.visible) {
-      this.furnaceLight.intensity = (6.0 + furnaceHeat * 34.0) * flicker;
-      this.furnaceLight.position.set(
-        -36.8 + Math.sin(time * 7.8) * 0.06,
-        SUB_Y + 1.18 + Math.cos(time * 11.4) * 0.05,
-        8.5 + Math.sin(time * 9.2) * 0.08
-      );
+    this.furnaceLight.intensity = (6.0 + furnaceHeat * 28.0) * flicker;
+    this.furnaceLight.position.set(
+      -47.35 + Math.sin(time * 7.8) * 0.06,
+      Y_FURNACE_W + 1.15 + Math.cos(time * 11.4) * 0.05,
+      11.2 + Math.sin(time * 9.2) * 0.08
+    );
 
-      this.eastFurnaceLight.intensity = (5.0 + furnaceHeat * 28.0) * eastFlicker;
-      this.eastFurnaceLight.position.set(
-        30.5 + Math.sin(time * 8.4 + 1.2) * 0.08,
-        SUB_Y + 1.18 + Math.cos(time * 10.6 + 0.7) * 0.05,
-        -8.35 + Math.sin(time * 7.2) * 0.06
-      );
+    this.eastFurnaceLight.intensity = (5.0 + furnaceHeat * 24.0) * eastFlicker;
+    this.eastFurnaceLight.position.set(
+      34.3 + Math.sin(time * 8.4 + 1.2) * 0.08,
+      Y_FURNACE_E + 0.95 + Math.cos(time * 10.6 + 0.7) * 0.05,
+      -10.0 + Math.sin(time * 7.2) * 0.06
+    );
 
-      const posAttr = this.furnaceSparks.geometry.getAttribute('position') as THREE.BufferAttribute;
-      for (let i = 0; i < this.sparkPhases.length; i++) {
-        this.sparkPhases[i] = (this.sparkPhases[i] + dt * (0.35 + furnaceHeat * 0.85)) % 1.0;
-        const p = this.sparkPhases[i];
-        this.sparkPositions[i * 3] = -37.4 + Math.cos(time * 1.9 + i * 2.3) * 0.32 + p * 0.62;
-        this.sparkPositions[i * 3 + 1] = SUB_Y + 0.55 + p * 1.65;
-        this.sparkPositions[i * 3 + 2] = 8.5 + Math.sin(time * 2.1 + i * 3.7) * 0.42;
-      }
-      posAttr.needsUpdate = true;
-      this.furnaceSparks.visible = furnaceHeat > 0.1;
+    const posAttr = this.furnaceSparks.geometry.getAttribute('position') as THREE.BufferAttribute;
+    for (let i = 0; i < this.sparkPhases.length; i++) {
+      this.sparkPhases[i] = (this.sparkPhases[i] + dt * (0.35 + furnaceHeat * 0.85)) % 1.0;
+      const p = this.sparkPhases[i];
+      this.sparkPositions[i * 3] = -46.9 + Math.cos(time * 1.9 + i * 2.3) * 0.32 - p * 0.52;
+      this.sparkPositions[i * 3 + 1] = Y_FURNACE_W + 0.55 + p * 1.65;
+      this.sparkPositions[i * 3 + 2] = 11.2 + Math.sin(time * 2.1 + i * 3.7) * 0.42;
     }
+    posAttr.needsUpdate = true;
+    this.furnaceSparks.visible = furnaceHeat > 0.1;
   }
 }
