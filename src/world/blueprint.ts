@@ -1,4 +1,4 @@
-import { RoomId } from '../types';
+import { PoolState, RoomId } from '../types';
 
 export interface Box2D {
   minX: number;
@@ -8,7 +8,7 @@ export interface Box2D {
 }
 
 export interface PoolRect extends Box2D {
-  id: 'impluvium' | 'frigidarium' | 'tepidarium' | 'caldarium_west' | 'caldarium_east';
+  id: PoolState['id'];
   roomId: RoomId;
   name: string;
   floorY: number;
@@ -16,9 +16,7 @@ export interface PoolRect extends Box2D {
   stepSide: 'north' | 'south' | 'east' | 'west' | 'all';
   targetTemp: number;
   deepEnoughToDrown: boolean;
-  /** Optional circular basin geometry (used by Aquae Sulis's Circular Bath / Frigidarium!) */
   circle?: { cx: number; cz: number; radius: number };
-  /** Authentic Aquae Sulis mineral water palette preset */
   waterStyle: 'great_bath_emerald' | 'circular_aqua' | 'lucas_warm' | 'caldarium_steam';
 }
 
@@ -38,7 +36,6 @@ export interface DoorSpec {
 export interface WalkZone extends Box2D {
   roomId: RoomId;
   baseY: number;
-  /** Optional smooth ramp/stair interpolation along X or Z */
   ramp?: {
     axis: 'x' | 'z';
     fromCoord: number;
@@ -52,80 +49,111 @@ export const UPPER_Y = 0.0;
 export const SUB_Y = -4.0;
 
 /**
- * Historically accurate Bath Roman Baths (Aquae Sulis, c. 3rd–4th c. AD) spatial layout (meters).
- * Matches our 6 Blender 4.0 .glb architectural wings down to exact door & step coordinates:
- *  - Great Bath Basilica Hall ('atrium'):       X [-14.0, +14.0], Z [-8.8, +8.8] (+ 6 exedrae to Z ±11.0)
- *  - Sacred Spring Enclosure ('sacred_spring'): X [-17.5, -5.2],  Z [-24.0, -12.0] (+ NW connector)
- *  - Temple of Sulis Precinct ('temple_precinct'): X [-24.0, +8.0], Z [-40.0, -23.8]
- *  - Circular Bath ('frigidarium', West):       X [-24.4, -14.0], Z [-5.6, +5.6]
- *  - West Caldarium & Laconicum ('caldarium'):  X [-41.2, -24.4], Z [-6.2, +8.6]
- *  - East Baths & Lucas Bath ('tepidarium'):    X [+14.0, +30.2], Z [-9.0, +6.6]
- *  - Subterranean Hypocaust & Praefurnium:      X [-35.2, -24.4], Z [-5.8, +5.8], Y = -4.0
- *  - 3 Hidden Staff Tunnels & the Roman Great Drain Culvert connecting East Baths, Great Bath & Caldarium to Praefurnium!
+ * 1:1 4th-Century AD Roman Baths at Bath (Aquae Sulis) Master Spatial Blueprint.
+ * Directly matched millimeter-for-millimeter with blender_scripts/aquae_sulis_v2/spec.py,
+ * W.H. Knowles (1923/1926) Plate I, and the Roman Baths Museum 4th-century scale model:
+ *
+ *  - Great Bath Basilica Hall ('atrium'):           X [-14.0..+14.0], Z [-11.9..+11.9]
+ *  - Sacred Spring Reservoir ('sacred_spring'):     X [-25.6..-13.6], Z [-24.2..-8.4]
+ *  - Temple of Sulis Minerva ('temple_precinct'):   X [-54.0..-13.6], Z [-56.0..-24.2] (Outer U-Peristyle + Inner Courtyard + Flanking Chapels)
+ *  - NE Civic Plaza & Tholos ('north_plaza'):       X [-13.6..+28.0], Z [-52.0..-11.9] (Freestanding Tholos + Colonnaded Market Shops)
+ *  - Circular Bath ('frigidarium'):                 X [-24.6..-14.0], Z [-8.4..+4.8]
+ *  - Men's West Heated Suite ('caldarium'):         X [-43.4..-24.6], Z [-11.0..+12.2] (Oblong Bath, Tepidarium L, SW Domed Laconicum M, Caldarium O/P, West Bath)
+ *  - South Outdoor Roman Gym ('south_gym'):         X [-24.6..+25.0], Z [+4.8..+20.6]  (Palaestra Courtyard, Colonnaded Portico, Vestibule, Flushed Latrines)
+ *  - East / Lucas Bath ('tepidarium'):              X [+14.0..+24.6], Z [-11.9..+11.9] (N-S Vault + North & South Domed Plunge Apses)
+ *  - Women's East Heated Suite ('east_womens'):     X [+24.6..+36.4], Z [-11.4..+22.4] (NE Twin Domed Hot Plunges, Caldarium F, Tepidarium E w/ Hippocamp Mosaic, Changing Room D, SE Hall)
+ *  - Subterranean Hypocausts ('praefurnium'):       West (X -39.6..-24.6) & East (X +24.6..+36.4) at Y = -4.0 + Vaulted Great Drain ('tunnel')
  */
 export const ROOM_BOUNDS: Record<Exclude<RoomId, 'tunnel'>, Box2D & { yMin: number; yMax: number; label: string }> = {
   atrium: {
     minX: -14.0,
     maxX: 14.0,
-    minZ: -11.2,
-    maxZ: 11.2,
+    minZ: -11.9,
+    maxZ: 11.9,
     yMin: -1.6,
-    yMax: 14.5,
+    yMax: 16.5,
     label: 'The Great Bath Basilica Hall',
   },
   sacred_spring: {
-    minX: -17.8,
-    maxX: -5.0,
-    minZ: -24.0,
-    maxZ: -11.8,
+    minX: -25.6,
+    maxX: -13.6,
+    minZ: -24.2,
+    maxZ: -8.4,
     yMin: -1.9,
-    yMax: 10.0,
-    label: 'The Sacred Spring (King\'s Spring)',
+    yMax: 13.5,
+    label: "The Sacred Spring (King's Spring · 46°C)",
   },
   temple_precinct: {
-    minX: -24.2,
-    maxX: 8.2,
-    minZ: -40.0,
-    maxZ: -23.8,
+    minX: -54.0,
+    maxX: -13.6,
+    minZ: -56.0,
+    maxZ: -24.2,
+    yMin: -0.5,
+    yMax: 15.5,
+    label: 'Sanctuary & Temple of Sulis Minerva',
+  },
+  north_plaza: {
+    minX: -13.6,
+    maxX: 28.0,
+    minZ: -52.0,
+    maxZ: -11.9,
     yMin: -0.5,
     yMax: 14.0,
-    label: 'Temple Precinct of Sulis Minerva',
+    label: 'North-East Tholos Plaza & Market Portico',
+  },
+  south_gym: {
+    minX: -24.6,
+    maxX: 25.0,
+    minZ: 4.8,
+    maxZ: 20.6,
+    yMin: -0.6,
+    yMax: 12.0,
+    label: 'Outdoor Roman Gym (Palaestra) & Latrines',
   },
   frigidarium: {
-    minX: -24.4,
+    minX: -24.6,
     maxX: -14.0,
-    minZ: -5.6,
-    maxZ: 5.6,
-    yMin: -1.5,
-    yMax: 11.0,
-    label: 'Circular Bath (Frigidarium)',
+    minZ: -8.4,
+    maxZ: 4.8,
+    yMin: -1.7,
+    yMax: 12.5,
+    label: "Men's Circular Bath (Frigidarium)",
+  },
+  caldarium: {
+    minX: -43.4,
+    maxX: -24.6,
+    minZ: -11.0,
+    maxZ: 12.2,
+    yMin: -1.6,
+    yMax: 12.0,
+    label: "Men's West Heated Suite & Domed Laconicum",
   },
   tepidarium: {
     minX: 14.0,
-    maxX: 30.2,
-    minZ: -9.0,
-    maxZ: 6.6,
-    yMin: -1.4,
-    yMax: 12.0,
-    label: 'East Baths & Lucas Bath',
+    maxX: 24.6,
+    minZ: -11.9,
+    maxZ: 11.9,
+    yMin: -1.6,
+    yMax: 13.5,
+    label: "Women's Wing — East / Lucas Bath",
   },
-  caldarium: {
-    minX: -41.4,
-    maxX: -24.4,
-    minZ: -6.2,
-    maxZ: 8.8,
-    yMin: -1.4,
-    yMax: 11.5,
-    label: 'West Caldarium & Laconicum',
+  east_womens: {
+    minX: 24.6,
+    maxX: 36.4,
+    minZ: -11.4,
+    maxZ: 22.4,
+    yMin: -1.6,
+    yMax: 12.0,
+    label: "Women's East Heated Suite & Changing Rooms",
   },
   praefurnium: {
-    minX: -35.2,
-    maxX: -24.4,
-    minZ: -5.8,
-    maxZ: 5.8,
+    minX: -39.6,
+    maxX: 36.4,
+    minZ: -11.4,
+    maxZ: 12.2,
     yMin: -4.4,
     yMax: -1.3,
-    label: 'West Hypocaust & Praefurnium',
+    label: 'Subterranean Hypocausts & Praefurnium Furnaces',
   },
 };
 
@@ -133,12 +161,12 @@ export const POOLS: PoolRect[] = [
   {
     id: 'impluvium',
     roomId: 'atrium',
-    name: 'The Great Bath (Mendip Lead Basin)',
+    name: 'The Great Bath (45 Mendip Lead Sheets)',
     minX: -10.0,
     maxX: 10.0,
-    minZ: -4.9,
-    maxZ: 4.9,
-    floorY: -1.35,
+    minZ: -5.0,
+    maxZ: 5.0,
+    floorY: -1.45,
     waterY: -0.18,
     stepSide: 'all',
     targetTemp: 38,
@@ -148,28 +176,28 @@ export const POOLS: PoolRect[] = [
   {
     id: 'frigidarium',
     roomId: 'frigidarium',
-    name: 'Circular Cold Plunge',
-    minX: -22.55,
+    name: 'Circular Cold Plunge (1.6 m)',
+    minX: -22.75,
     maxX: -15.85,
-    minZ: -3.35,
-    maxZ: 3.35,
-    floorY: -1.20,
+    minZ: -4.85,
+    maxZ: 2.05,
+    floorY: -1.40,
     waterY: -0.16,
     stepSide: 'east',
     targetTemp: 15,
     deepEnoughToDrown: true,
-    circle: { cx: -19.2, cz: 0.0, radius: 3.35 },
+    circle: { cx: -19.3, cz: -1.4, radius: 3.45 },
     waterStyle: 'circular_aqua',
   },
   {
     id: 'tepidarium',
     roomId: 'tepidarium',
     name: 'The Lucas Bath (East Warm Pool)',
-    minX: 17.6,
-    maxX: 23.2,
-    minZ: -3.8,
-    maxZ: 3.8,
-    floorY: -0.90,
+    minX: 16.8,
+    maxX: 21.8,
+    minZ: -5.2,
+    maxZ: 5.2,
+    floorY: -1.10,
     waterY: -0.16,
     stepSide: 'west',
     targetTemp: 34,
@@ -179,31 +207,63 @@ export const POOLS: PoolRect[] = [
   {
     id: 'caldarium_west',
     roomId: 'caldarium',
-    name: 'West Caldarium Hot Plunge',
-    minX: -34.2,
-    maxX: -29.8,
-    minZ: -5.2,
-    maxZ: -1.2,
-    floorY: -1.0,
+    name: "Men's Oblong Hot Immersion Bath",
+    minX: -31.2,
+    maxX: -25.8,
+    minZ: -6.8,
+    maxZ: -2.8,
+    floorY: -1.05,
     waterY: -0.16,
-    stepSide: 'east',
-    targetTemp: 44,
+    stepSide: 'south',
+    targetTemp: 43,
     deepEnoughToDrown: true,
     waterStyle: 'caldarium_steam',
   },
   {
     id: 'caldarium_east',
     roomId: 'caldarium',
-    name: 'Apsidal Caldarium Steam Basin',
-    minX: -31.4,
-    maxX: -26.6,
-    minZ: 2.2,
-    maxZ: 6.2,
-    floorY: -1.0,
+    name: "Men's Far-West Warm Plunge Bath",
+    minX: -42.0,
+    maxX: -38.0,
+    minZ: -2.8,
+    maxZ: 2.8,
+    floorY: -1.10,
     waterY: -0.16,
-    stepSide: 'north',
-    targetTemp: 45,
+    stepSide: 'east',
+    targetTemp: 40,
     deepEnoughToDrown: true,
+    waterStyle: 'caldarium_steam',
+  },
+  {
+    id: 'east_womens_north',
+    roomId: 'tepidarium',
+    name: "Women's Lucas North Domed Plunge",
+    minX: 17.1,
+    maxX: 21.5,
+    minZ: -11.2,
+    maxZ: -8.6,
+    floorY: -1.05,
+    waterY: -0.16,
+    stepSide: 'south',
+    targetTemp: 36,
+    deepEnoughToDrown: false,
+    circle: { cx: 19.3, cz: -9.0, radius: 2.35 },
+    waterStyle: 'lucas_warm',
+  },
+  {
+    id: 'east_womens_south',
+    roomId: 'east_womens',
+    name: "Women's East Caldarium Hot Plunge",
+    minX: 25.4,
+    maxX: 28.6,
+    minZ: -10.4,
+    maxZ: -7.2,
+    floorY: -1.00,
+    waterY: -0.16,
+    stepSide: 'south',
+    targetTemp: 43,
+    deepEnoughToDrown: true,
+    circle: { cx: 27.0, cz: -8.6, radius: 1.75 },
     waterStyle: 'caldarium_steam',
   },
 ];
@@ -211,21 +271,32 @@ export const POOLS: PoolRect[] = [
 export const DOORS: DoorSpec[] = [
   {
     id: 'door_caldarium',
-    label: 'West Caldarium Steam Door',
-    x: -24.4,
+    label: "Men's West Heated Suite Steam Door",
+    x: -24.6,
     y: 0.0,
-    z: 0.0,
+    z: 1.8,
     rotY: Math.PI / 2,
-    width: 1.62,
+    width: 1.9,
+    isServiceDoor: false,
+    barrable: true,
+  },
+  {
+    id: 'door_womens_caldarium',
+    label: "Women's East Caldarium Steam Door",
+    x: 24.6,
+    y: 0.0,
+    z: -2.9,
+    rotY: Math.PI / 2,
+    width: 2.0,
     isServiceDoor: false,
     barrable: true,
   },
   {
     id: 'door_staff_atrium',
-    label: 'Great Bath South-West Service Door',
-    x: -12.8,
+    label: 'Great Bath SW Hypocaust Service Door',
+    x: -12.7,
     y: 0.0,
-    z: 8.8,
+    z: 9.0,
     rotY: 0,
     width: 1.56,
     isServiceDoor: true,
@@ -233,10 +304,10 @@ export const DOORS: DoorSpec[] = [
   },
   {
     id: 'door_staff_caldarium',
-    label: 'Caldarium Hypocaust Passage',
-    x: -26.0,
+    label: 'West Hypocaust Stairway Door',
+    x: -34.0,
     y: 0.0,
-    z: -6.2,
+    z: 12.2,
     rotY: 0,
     width: 1.56,
     isServiceDoor: true,
@@ -244,10 +315,10 @@ export const DOORS: DoorSpec[] = [
   },
   {
     id: 'door_staff_tepidarium',
-    label: 'East Baths Great Drain Service Door',
-    x: 15.8,
+    label: 'East Hypocaust & Great Drain Door',
+    x: 26.2,
     y: 0.0,
-    z: 6.6,
+    z: 12.8,
     rotY: 0,
     width: 1.56,
     isServiceDoor: true,
@@ -255,144 +326,213 @@ export const DOORS: DoorSpec[] = [
   },
   {
     id: 'door_entrance',
-    label: 'Aquae Sulis Precinct Archway',
-    x: 7.8,
+    label: 'Aquae Sulis Precinct Sanctuary Gate',
+    x: -13.6,
     y: 0.0,
-    z: -32.0,
+    z: -38.0,
     rotY: Math.PI / 2,
-    width: 1.62,
+    width: 3.4,
     isServiceDoor: false,
     barrable: false,
     isEntranceGate: true,
   },
 ];
 
-/** Gaius's raised Bath-stone Architect Dais in the Great Bath South-Central Exedra */
+/** Gaius's Bathmaster Desk in the Great Bath North-Central Rectangular Exedra (overlooking the whole pool) */
 export const GAIUS_DAIS: Box2D & { topY: number } = {
-  minX: -2.55,
-  maxX: 2.55,
-  minZ: 8.85,
-  maxZ: 10.95,
-  topY: 0.30,
+  minX: -2.4,
+  maxX: 2.4,
+  minZ: -11.3,
+  maxZ: -9.1,
+  topY: 0.24,
 };
 
 /**
- * Walkable zones covering the entire multi-level Aquae Sulis complex:
- * Great Bath + 6 Exedrae, Sacred Spring Viewing Gallery, Temple Precinct + walkable Temple stairs & podium,
- * Circular Bath, West Caldarium + South Apse + Domed Laconicum, East Baths (Lucas Bath) + North & East Apses,
- * Subterranean Hypocaust & Praefurnium, and 3 Great Drain subterranean service stair tunnels!
+ * 100% Continuous Walkable Zones matching every room, doorway, stair, courtyard, and hypocaust
+ * defined in blender_scripts/aquae_sulis_v2/spec.py!
  */
 export const WALK_ZONES: WalkZone[] = [
   // === 1. GREAT BATH BASILICA HALL & 6 EXEDRAE ===
-  { roomId: 'atrium', minX: -13.65, maxX: 13.65, minZ: -8.45, maxZ: 8.45, baseY: UPPER_Y },
+  { roomId: 'atrium', minX: -13.65, maxX: 13.65, minZ: -8.65, maxZ: 8.65, baseY: UPPER_Y },
   // North & South Central Rectangular Exedrae
-  { roomId: 'atrium', minX: -2.4, maxX: 2.4, minZ: -10.7, maxZ: -8.3, baseY: UPPER_Y },
-  { roomId: 'atrium', minX: -2.4, maxX: 2.4, minZ: 8.3, maxZ: 10.7, baseY: UPPER_Y },
-  // 4 Semicircular Apsidal Exedrae (inset slightly from curved stone stibadium benches)
-  { roomId: 'atrium', minX: -9.2, maxX: -6.0, minZ: -10.2, maxZ: -8.3, baseY: UPPER_Y },
-  { roomId: 'atrium', minX: 6.0, maxX: 9.2, minZ: -10.2, maxZ: -8.3, baseY: UPPER_Y },
-  { roomId: 'atrium', minX: -9.2, maxX: -6.0, minZ: 8.3, maxZ: 10.2, baseY: UPPER_Y },
-  { roomId: 'atrium', minX: 6.0, maxX: 9.2, minZ: 8.3, maxZ: 10.2, baseY: UPPER_Y },
+  { roomId: 'atrium', minX: -2.6, maxX: 2.6, minZ: -11.3, maxZ: -8.4, baseY: UPPER_Y },
+  { roomId: 'atrium', minX: -2.6, maxX: 2.6, minZ: 8.4, maxZ: 12.2, baseY: UPPER_Y }, // opens directly to South Gym!
+  // 4 Semicircular Apsidal Exedrae (W=-9.0, E=+9.0)
+  { roomId: 'atrium', minX: -11.2, maxX: -6.8, minZ: -11.1, maxZ: -8.4, baseY: UPPER_Y },
+  { roomId: 'atrium', minX: 6.8, maxX: 11.2, minZ: -11.1, maxZ: -8.4, baseY: UPPER_Y },
+  { roomId: 'atrium', minX: -11.2, maxX: -6.8, minZ: 8.4, maxZ: 11.1, baseY: UPPER_Y },
+  { roomId: 'atrium', minX: 6.8, maxX: 11.2, minZ: 8.4, maxZ: 11.1, baseY: UPPER_Y },
 
-  // === 2. NW CORRIDOR & SACRED SPRING VIEWING AMBULATORIES ===
-  // NW Portal passage out of Great Bath (X = -12.0, Z = -8.8) -> Sacred Spring South Gallery
-  { roomId: 'sacred_spring', minX: -13.45, maxX: -10.7, minZ: -12.4, maxZ: -8.3, baseY: UPPER_Y },
-  // Sacred Spring South viewing gallery (walks right alongside the arched viewing windows!)
-  { roomId: 'sacred_spring', minX: -17.2, maxX: -5.5, minZ: -14.75, maxZ: -12.3, baseY: UPPER_Y },
-  // Sacred Spring East viewing gallery (passes the arched Spring Overflow culvert!)
-  { roomId: 'sacred_spring', minX: -7.65, maxX: -5.45, minZ: -24.1, maxZ: -12.3, baseY: UPPER_Y },
-  // Sacred Spring North viewing portico opening into the Temple Precinct Courtyard
-  { roomId: 'sacred_spring', minX: -17.2, maxX: -5.45, minZ: -24.2, maxZ: -22.5, baseY: UPPER_Y },
+  // === 2. SACRED SPRING RESERVOIR GALLERY & VAULTED PASSAGE ===
+  // Vaulted Passage directly South of Sacred Spring & North of Circular Bath (connects NW Great Bath <-> Circular Bath)
+  { roomId: 'sacred_spring', minX: -24.2, maxX: -13.4, minZ: -12.0, maxZ: -8.2, baseY: UPPER_Y },
+  // Archway from Great Bath NW -> Vaulted Passage
+  { roomId: 'sacred_spring', minX: -14.6, maxX: -13.4, minZ: -8.2, maxZ: -6.4, baseY: UPPER_Y },
+  // Sacred Spring North Viewing Gallery (facing Temple Monumental Entrance)
+  { roomId: 'sacred_spring', minX: -24.2, maxX: -15.0, minZ: -24.5, maxZ: -22.2, baseY: UPPER_Y },
+  // Sacred Spring East Viewing Ambulatory (beside the lead sluice & Great Drain overflow)
+  { roomId: 'sacred_spring', minX: -15.6, maxX: -13.9, minZ: -24.2, maxZ: -11.8, baseY: UPPER_Y },
 
-  // === 3. TEMPLE OF SULIS MINERVA & PRECINCT COURTYARD ===
-  // Open flagstone courtyard (East of Temple stairs, plus North & South aisles around Temple podium)
-  { roomId: 'temple_precinct', minX: -12.15, maxX: 7.4, minZ: -39.2, maxZ: -24.1, baseY: UPPER_Y },
-  { roomId: 'temple_precinct', minX: -23.4, maxX: -12.0, minZ: -39.2, maxZ: -36.5, baseY: UPPER_Y },
-  { roomId: 'temple_precinct', minX: -23.4, maxX: -12.0, minZ: -27.4, maxZ: -24.4, baseY: UPPER_Y },
-  // Walkable broad Bath-stone Temple Front Steps ascending West from X=-12.2 (Y=0) to X=-14.6 (Y=2.0m)!
+  // === 3. TEMPLE SANCTUARY OF SULIS MINERVA (OUTER U-PERISTYLE + INNER COURTYARD) ===
+  // Inner Courtyard East of Temple Steps (X=-28.0..-13.8, Z=-51.2..-24.4)
+  { roomId: 'temple_precinct', minX: -28.0, maxX: -13.8, minZ: -51.2, maxZ: -24.4, baseY: UPPER_Y },
+  // Inner Courtyard North & South of Temple Podium + West Outer Peristyle Ambulatory!
+  { roomId: 'temple_precinct', minX: -53.2, maxX: -13.8, minZ: -55.2, maxZ: -44.0, baseY: UPPER_Y },
+  { roomId: 'temple_precinct', minX: -53.2, maxX: -25.8, minZ: -31.8, maxZ: -24.6, baseY: UPPER_Y },
+  { roomId: 'temple_precinct', minX: -53.2, maxX: -43.6, minZ: -55.2, maxZ: -24.6, baseY: UPPER_Y },
+  // Broad 10-step Bath-stone Temple Front Stairway ascending West X=-28.0 (Y=0) -> X=-31.2 (Y=2.2m)
   {
     roomId: 'temple_precinct',
-    minX: -14.7,
-    maxX: -12.1,
-    minZ: -35.4,
-    maxZ: -28.6,
+    minX: -31.3,
+    maxX: -27.9,
+    minZ: -42.0,
+    maxZ: -34.0,
     baseY: UPPER_Y,
-    ramp: { axis: 'x', fromCoord: -12.2, toCoord: -14.6, fromY: UPPER_Y, toY: 2.0 },
+    ramp: { axis: 'x', fromCoord: -28.0, toCoord: -31.2, fromY: UPPER_Y, toY: 2.2 },
   },
-  // Temple of Sulis Minerva Raised Portico Platform & Open Cella Entrance (Y = 2.0m!)
-  { roomId: 'temple_precinct', minX: -17.5, maxX: -14.55, minZ: -35.2, maxZ: -28.8, baseY: 2.0 },
-  { roomId: 'temple_precinct', minX: -19.5, maxX: -17.3, minZ: -33.0, maxZ: -31.0, baseY: 2.0 },
+  // Temple Pronaos Portico & Open Cella Interior (Y = 2.2m!)
+  { roomId: 'temple_precinct', minX: -34.8, maxX: -31.1, minZ: -42.2, maxZ: -33.8, baseY: 2.2 },
+  { roomId: 'temple_precinct', minX: -39.2, maxX: -34.5, minZ: -39.5, maxZ: -36.5, baseY: 2.2 },
+  // East Precinct Gateway -> North-East Tholos Plaza
+  { roomId: 'temple_precinct', minX: -14.4, maxX: -12.8, minZ: -40.2, maxZ: -35.8, baseY: UPPER_Y },
 
-  // === 4. CIRCULAR BATH (FRIGIDARIUM, WEST OF GREAT BATH) ===
-  { roomId: 'frigidarium', minX: -23.95, maxX: -14.35, minZ: -5.2, maxZ: 5.2, baseY: UPPER_Y },
-  // Open Grand West Archway between Great Bath <-> Circular Bath
-  { roomId: 'frigidarium', minX: -14.6, maxX: -13.4, minZ: -1.45, maxZ: 1.45, baseY: UPPER_Y },
+  // === 4. NORTH-EAST CIVIC PLAZA, FREESTANDING THOLOS & MARKET SHOPS ===
+  { roomId: 'north_plaza', minX: -13.4, maxX: 27.6, minZ: -51.5, maxZ: -33.2, baseY: UPPER_Y },
+  { roomId: 'north_plaza', minX: -5.4, maxX: 27.6, minZ: -33.4, maxZ: -12.2, baseY: UPPER_Y },
+  // Market Shop Colonnaded Portico Walkway (West side of NE Plaza)
+  { roomId: 'north_plaza', minX: -10.0, maxX: -5.2, minZ: -33.4, maxZ: -15.8, baseY: UPPER_Y },
 
-  // === 5. WEST CALDARIUM & CIRCULAR DOMED LACONICUM ===
-  // Barrable Steam Door threshold (gated by door_caldarium at X = -24.4, Z = 0.0!)
-  { roomId: 'caldarium', minX: -24.9, maxX: -23.9, minZ: -0.75, maxZ: 0.75, baseY: UPPER_Y },
-  // Main West Caldarium hall
-  { roomId: 'caldarium', minX: -35.2, maxX: -24.75, minZ: -5.85, maxZ: 5.85, baseY: UPPER_Y },
-  // South Apsidal Hot-Plunge Basin extension
-  { roomId: 'caldarium', minX: -31.1, maxX: -26.9, minZ: 5.5, maxZ: 7.9, baseY: -1.0 },
-  // Open archway from Caldarium West wall -> Circular Domed Laconicum
-  { roomId: 'caldarium', minX: -36.2, maxX: -35.0, minZ: 0.7, maxZ: 2.9, baseY: UPPER_Y },
-  // Circular Domed Laconicum floor (centered at -38.4, +1.8, inset from curved sweating bench)
-  { roomId: 'caldarium', minX: -40.4, maxX: -36.1, minZ: -0.2, maxZ: 3.8, baseY: UPPER_Y },
+  // === 5. MEN'S WEST BATHING SUITE ===
+  // Open Grand West Archway Great Bath <-> Circular Bath
+  { roomId: 'frigidarium', minX: -14.6, maxX: -13.4, minZ: -2.0, maxZ: 2.0, baseY: UPPER_Y },
+  // Circular Bath (Frigidarium) Hall
+  { roomId: 'frigidarium', minX: -24.25, maxX: -14.35, minZ: -8.1, maxZ: 4.45, baseY: UPPER_Y },
+  // Portal Circular Bath <-> Sacred Spring Passage
+  { roomId: 'frigidarium', minX: -21.0, maxX: -17.6, minZ: -8.8, maxZ: -7.9, baseY: UPPER_Y },
+  // Portal Circular Bath <-> South Vestibule
+  { roomId: 'frigidarium', minX: -21.2, maxX: -17.4, minZ: 4.2, maxZ: 5.3, baseY: UPPER_Y },
 
-  // === 6. EAST BATHS & LUCAS BATH ===
-  // Open Grand East Archway between Great Bath <-> East Baths
-  { roomId: 'tepidarium', minX: 13.4, maxX: 14.6, minZ: -1.45, maxZ: 1.45, baseY: UPPER_Y },
-  // Main Lucas Bath Hall
-  { roomId: 'tepidarium', minX: 14.35, maxX: 27.25, minZ: -6.2, maxZ: 6.2, baseY: UPPER_Y },
-  // North Semicircular Bath Alcove
-  { roomId: 'tepidarium', minX: 18.6, maxX: 22.2, minZ: -8.1, maxZ: -6.0, baseY: UPPER_Y },
-  // East Semicircular Lounging Apse
-  { roomId: 'tepidarium', minX: 27.0, maxX: 29.3, minZ: -2.0, maxZ: 2.0, baseY: UPPER_Y },
+  // Barrable Steam Door Circular Bath <-> Men's West Tepidarium (Room L)
+  { roomId: 'caldarium', minX: -25.1, maxX: -24.0, minZ: 0.8, maxZ: 2.8, baseY: UPPER_Y },
+  // Room L — Men's West Tepidarium
+  { roomId: 'caldarium', minX: -32.25, maxX: -24.95, minZ: -1.1, maxZ: 5.05, baseY: UPPER_Y },
+  // Portal Room L <-> Oblong Hot Bath
+  { roomId: 'caldarium', minX: -29.6, maxX: -27.4, minZ: -2.0, maxZ: -0.9, baseY: UPPER_Y },
+  // NW Oblong Hot Immersion Bath Hall
+  { roomId: 'caldarium', minX: -32.25, maxX: -24.95, minZ: -8.05, maxZ: -1.75, baseY: UPPER_Y },
+  // Portal Room L <-> Circular Domed Laconicum (Room M)
+  { roomId: 'caldarium', minX: -30.0, maxX: -28.0, minZ: 4.9, maxZ: 6.2, baseY: UPPER_Y },
+  // Room M — Circular Domed Laconicum (SW corner, opening East into Vestibule & Outdoor Gym!)
+  { roomId: 'caldarium', minX: -31.7, maxX: -26.3, minZ: 6.1, maxZ: 11.5, baseY: UPPER_Y },
+  // Preserved Roman Doorway: Laconicum (M) East -> South Vestibule / Gym Forecourt
+  { roomId: 'caldarium', minX: -26.5, maxX: -24.1, minZ: 6.4, maxZ: 8.4, baseY: UPPER_Y },
+  // Portal Room L <-> Ante Room N
+  { roomId: 'caldarium', minX: -33.2, maxX: -32.1, minZ: 0.4, maxZ: 2.4, baseY: UPPER_Y },
+  // Room N — Ante Room
+  { roomId: 'caldarium', minX: -36.45, maxX: -32.95, minZ: -2.9, maxZ: 3.9, baseY: UPPER_Y },
+  // Portal Ante N <-> Far-West Bath
+  { roomId: 'caldarium', minX: -37.4, maxX: -36.3, minZ: -0.8, maxZ: 1.2, baseY: UPPER_Y },
+  // Far-West Immersion Bath Hall (WEST BATH)
+  { roomId: 'caldarium', minX: -43.0, maxX: -37.15, minZ: -3.85, maxZ: 3.85, baseY: UPPER_Y },
+  // Portal Ante N <-> West Caldarium (O/P) & Portal West Caldarium <-> Laconicum (M)
+  { roomId: 'caldarium', minX: -35.8, maxX: -33.6, minZ: 3.7, maxZ: 4.8, baseY: UPPER_Y },
+  { roomId: 'caldarium', minX: -33.2, maxX: -31.5, minZ: 7.8, maxZ: 9.8, baseY: UPPER_Y },
+  // Rooms O & P — Men's West Caldarium
+  { roomId: 'caldarium', minX: -39.2, maxX: -32.95, minZ: 4.55, maxZ: 11.8, baseY: UPPER_Y },
 
-  // === 7. SUBTERRANEAN WEST HYPOCAUST & PRAEFURNIUM (Y = -4.0) ===
-  { roomId: 'praefurnium', minX: -34.7, maxX: -24.75, minZ: -5.45, maxZ: 5.45, baseY: SUB_Y },
+  // === 6. SOUTH OUTDOOR ROMAN GYM (PALAESTRA), VESTIBULE & FLUSHED LATRINES ===
+  // South Vestibule (South of Circular Bath)
+  { roomId: 'south_gym', minX: -24.25, maxX: -14.35, minZ: 5.15, maxZ: 8.65, baseY: UPPER_Y },
+  // Portal Vestibule <-> SW Paved Forecourt
+  { roomId: 'south_gym', minX: -22.6, maxX: -20.0, minZ: 8.4, maxZ: 9.5, baseY: UPPER_Y },
+  // SW Paved Forecourt
+  { roomId: 'south_gym', minX: -24.2, maxX: -19.1, minZ: 9.2, maxZ: 17.0, baseY: UPPER_Y },
+  // Connector Passage between SW Forecourt, Vestibule & Main Outdoor Roman Gym (North of Latrines)
+  { roomId: 'south_gym', minX: -19.2, maxX: -13.6, minZ: 9.2, maxZ: 12.1, baseY: UPPER_Y },
+  // Flushed Roman Latrines + doorway from SW Forecourt
+  { roomId: 'south_gym', minX: -19.2, maxX: -18.3, minZ: 13.6, maxZ: 15.6, baseY: UPPER_Y },
+  { roomId: 'south_gym', minX: -18.4, maxX: -14.35, minZ: 12.8, maxZ: 17.0, baseY: UPPER_Y },
+  // MAIN OUTDOOR ROMAN GYM / EXERCISE COURTYARD (PALAESTRA) + SOUTH COLONNADED PORTICO (39 m long!)
+  { roomId: 'south_gym', minX: -13.8, maxX: 25.0, minZ: 12.0, maxZ: 20.1, baseY: UPPER_Y },
+  // Walkable aprons between the Great Bath's South Domed Exedrae
+  { roomId: 'south_gym', minX: -6.0, maxX: -3.2, minZ: 9.3, maxZ: 12.2, baseY: UPPER_Y },
+  { roomId: 'south_gym', minX: 3.2, maxX: 6.0, minZ: 9.3, maxZ: 12.2, baseY: UPPER_Y },
+  { roomId: 'south_gym', minX: 12.0, maxX: 16.2, minZ: 9.3, maxZ: 12.2, baseY: UPPER_Y },
+  // East Connector Porch from South Gym -> Women's SE Vaulted Hall
+  { roomId: 'south_gym', minX: 24.8, maxX: 28.8, minZ: 14.4, maxZ: 17.2, baseY: UPPER_Y },
 
-  // === 8. TUNNEL A: Great Bath SW Door (-12.8, +8.8) -> Ramp West -> Praefurnium SE ===
-  { roomId: 'tunnel', minX: -13.6, maxX: -12.0, minZ: 8.3, maxZ: 11.4, baseY: UPPER_Y },
+  // === 7. WOMEN'S EAST BATHING SUITE (LUCAS BATH + ROOMS F, E, D + SE HALL) ===
+  // Open Grand East Archway Great Bath <-> Lucas Bath
+  { roomId: 'tepidarium', minX: 13.4, maxX: 14.6, minZ: -2.0, maxZ: 2.0, baseY: UPPER_Y },
+  // Lucas Bath Hall (N-S vaulted pool hall)
+  { roomId: 'tepidarium', minX: 14.35, maxX: 24.25, minZ: -8.65, maxZ: 8.65, baseY: UPPER_Y },
+  // Lucas Bath North & South Semicircular Domed Plunge Apses
+  { roomId: 'tepidarium', minX: 17.0, maxX: 21.6, minZ: -11.3, maxZ: -8.4, baseY: UPPER_Y },
+  { roomId: 'tepidarium', minX: 17.0, maxX: 21.6, minZ: 8.4, maxZ: 11.3, baseY: UPPER_Y },
+
+  // Portals Lucas Bath -> Women's East Heated Suite (Caldarium F & Tepidarium E)
+  { roomId: 'east_womens', minX: 24.0, maxX: 25.1, minZ: -4.0, maxZ: -1.8, baseY: UPPER_Y },
+  { roomId: 'east_womens', minX: 24.0, maxX: 25.1, minZ: 3.0, maxZ: 5.2, baseY: UPPER_Y },
+  // Room F — Women's East Caldarium (Paired E-W Barrel Vaults) + NE Hot Plunge Access
+  { roomId: 'east_womens', minX: 24.95, maxX: 36.0, minZ: -6.05, maxZ: 0.25, baseY: UPPER_Y },
+  { roomId: 'east_womens', minX: 25.2, maxX: 28.8, minZ: -10.6, maxZ: -5.8, baseY: UPPER_Y },
+  { roomId: 'east_womens', minX: 32.4, maxX: 35.6, minZ: -10.4, maxZ: -5.8, baseY: UPPER_Y },
+  // Portal Room F <-> Room E
+  { roomId: 'east_womens', minX: 29.2, maxX: 31.6, minZ: 0.0, maxZ: 1.2, baseY: UPPER_Y },
+  // Room E — Women's East Tepidarium & Hippocamp Mosaic Massage Hall
+  { roomId: 'east_womens', minX: 24.95, maxX: 36.0, minZ: 0.95, maxZ: 7.25, baseY: UPPER_Y },
+  // Portal Room E <-> Room D (Women's Changing Room)
+  { roomId: 'east_womens', minX: 29.2, maxX: 31.6, minZ: 7.0, maxZ: 8.2, baseY: UPPER_Y },
+  // Room D — Women's East Apodyterium (Changing Room) & Cistern
+  { roomId: 'east_womens', minX: 24.95, maxX: 36.0, minZ: 7.95, maxZ: 13.25, baseY: UPPER_Y },
+  // Portal Room D <-> SE Vaulted Hall
+  { roomId: 'east_womens', minX: 31.2, maxX: 33.6, minZ: 13.0, maxZ: 14.2, baseY: UPPER_Y },
+  // SE Vaulted Reception / Changing Hall
+  { roomId: 'east_womens', minX: 28.75, maxX: 36.0, minZ: 13.95, maxZ: 22.0, baseY: UPPER_Y },
+
+  // === 8. SUBTERRANEAN HYPOCAUSTS & VAULTED GREAT DRAIN (Y = -4.0) ===
+  // West Hypocaust & SW Furnace (beneath Men's West Suite)
+  { roomId: 'praefurnium', minX: -39.0, maxX: -25.0, minZ: -1.0, maxZ: 11.6, baseY: SUB_Y },
+  // East Hypocaust & NE Furnace (beneath Women's East Suite)
+  { roomId: 'praefurnium', minX: 25.0, maxX: 35.8, minZ: -9.5, maxZ: 7.0, baseY: SUB_Y },
+  // Vaulted Subterranean Service Corridor & Great Drain Culvert (Z = +10.2 .. +12.6, connecting West & East Hypocausts!)
+  { roomId: 'tunnel', minX: -26.0, maxX: 26.5, minZ: 10.4, maxZ: 12.2, baseY: SUB_Y },
+  { roomId: 'tunnel', minX: 25.0, maxX: 27.0, minZ: 6.5, maxZ: 12.2, baseY: SUB_Y },
+
+  // Staff Stair A: Great Bath SW (-12.7, +9.0) -> descends West to Z=11.3 Subterranean Corridor
+  { roomId: 'tunnel', minX: -13.5, maxX: -11.9, minZ: 8.4, maxZ: 12.0, baseY: UPPER_Y },
   {
     roomId: 'tunnel',
-    minX: -21.9,
-    maxX: -13.5,
-    minZ: 9.95,
-    maxZ: 11.45,
+    minX: -21.5,
+    maxX: -13.4,
+    minZ: 10.4,
+    maxZ: 12.0,
     baseY: UPPER_Y,
-    ramp: { axis: 'x', fromCoord: -13.8, toCoord: -21.8, fromY: UPPER_Y, toY: SUB_Y },
+    ramp: { axis: 'x', fromCoord: -13.6, toCoord: -21.4, fromY: UPPER_Y, toY: SUB_Y },
   },
-  { roomId: 'tunnel', minX: -26.55, maxX: -21.6, minZ: 9.95, maxZ: 11.45, baseY: SUB_Y },
-  { roomId: 'tunnel', minX: -26.55, maxX: -25.05, minZ: 5.3, maxZ: 13.6, baseY: SUB_Y },
-
-  // === 9. TUNNEL B: East Baths South Door (+15.8, +6.6) -> ROMAN GREAT DRAIN (Z = +12.9) -> Praefurnium SE ===
-  { roomId: 'tunnel', minX: 15.0, maxX: 16.55, minZ: 6.1, maxZ: 13.6, baseY: UPPER_Y },
+  // Staff Stair B: Women's East Room D (+26.2, +12.8) -> descends West to Z=11.3 Subterranean Corridor
+  { roomId: 'tunnel', minX: 25.4, maxX: 27.0, minZ: 11.8, maxZ: 13.4, baseY: UPPER_Y },
   {
     roomId: 'tunnel',
-    minX: 6.7,
-    maxX: 15.1,
-    minZ: 12.15,
-    maxZ: 13.65,
+    minX: 17.5,
+    maxX: 25.5,
+    minZ: 10.4,
+    maxZ: 12.0,
     baseY: UPPER_Y,
-    ramp: { axis: 'x', fromCoord: 14.8, toCoord: 6.8, fromY: UPPER_Y, toY: SUB_Y },
+    ramp: { axis: 'x', fromCoord: 25.3, toCoord: 17.6, fromY: UPPER_Y, toY: SUB_Y },
   },
-  // Vaulted Roman Great Drain culvert running West beneath the Great Bath's South Terrace!
-  { roomId: 'tunnel', minX: -26.55, maxX: 7.0, minZ: 12.15, maxZ: 13.65, baseY: SUB_Y },
-
-  // === 10. TUNNEL C: Caldarium North Door (-26.0, -6.2) -> Ramp West -> Praefurnium NW ===
-  { roomId: 'tunnel', minX: -26.8, maxX: -25.2, minZ: -8.25, maxZ: -5.8, baseY: UPPER_Y },
+  // Staff Stair C: Men's West Caldarium South (-34.0, +12.2) -> descends East to West Hypocaust
+  { roomId: 'tunnel', minX: -34.8, maxX: -33.2, minZ: 11.6, maxZ: 14.2, baseY: UPPER_Y },
   {
     roomId: 'tunnel',
-    minX: -33.2,
-    maxX: -26.7,
-    minZ: -8.25,
-    maxZ: -6.75,
+    minX: -33.3,
+    maxX: -26.0,
+    minZ: 12.6,
+    maxZ: 14.2,
     baseY: UPPER_Y,
-    ramp: { axis: 'x', fromCoord: -27.0, toCoord: -33.0, fromY: UPPER_Y, toY: SUB_Y },
+    ramp: { axis: 'x', fromCoord: -33.1, toCoord: -26.2, fromY: UPPER_Y, toY: SUB_Y },
   },
-  { roomId: 'tunnel', minX: -34.55, maxX: -33.0, minZ: -8.25, maxZ: -5.3, baseY: SUB_Y },
+  { roomId: 'tunnel', minX: -27.2, maxX: -25.4, minZ: 10.4, maxZ: 14.2, baseY: SUB_Y },
 ];
 
 export interface CircleCollider {
@@ -403,47 +543,40 @@ export interface CircleCollider {
   yMax: number;
 }
 
-/** Structural piers, Temple columns, Tholos columns & Altar colliders matching our Blender .glb models! */
+/** Structural piers, Temple Sacrificial Altar, Tholos center & Gym colonnade colliders */
 export const COLUMN_POSITIONS: Array<[number, number]> = [
-  // Great Bath 16 stepped masonry piers (6 North, 6 South, 4 intermediate East/West end piers)
-  [-10.0, -5.15],
-  [-6.0, -5.15],
-  [-2.0, -5.15],
-  [2.0, -5.15],
-  [6.0, -5.15],
-  [10.0, -5.15],
-  [-10.0, 5.15],
-  [-6.0, 5.15],
-  [-2.0, 5.15],
-  [2.0, 5.15],
-  [6.0, 5.15],
-  [10.0, 5.15],
-  [-10.0, -1.75],
-  [-10.0, 1.75],
-  [10.0, -1.75],
-  [10.0, 1.75],
-  // Great Bath North Central Drinking Pedestal
-  [0.0, -5.15],
-  // Temple Precinct Sacrificial Altar & Tholos center
-  [-7.2, -32.0],
-  [1.5, -32.0],
+  // Great Bath 12 stepped masonry piers (6 North, 6 South)
+  [-10.35, -5.35],
+  [-6.21, -5.35],
+  [-2.07, -5.35],
+  [2.07, -5.35],
+  [6.21, -5.35],
+  [10.35, -5.35],
+  [-10.35, 5.35],
+  [-6.21, 5.35],
+  [-2.07, 5.35],
+  [2.07, 5.35],
+  [6.21, 5.35],
+  [10.35, 5.35],
+  // Temple Precinct Great Sacrificial Altar & Quadrangular Monument center
+  [-21.5, -38.0],
+  [-16.8, -31.6],
+  // Freestanding Corinthian Tholos center in NE Civic Plaza
+  [6.5, -26.5],
 ];
 
-/** East Baths (Lucas Bath) Campanian Oil & Strigil Grooming Alcoves */
+/** Oil & Strigil Grooming Alcoves inside BOTH Men's West Suite (Tepidarium L) & Women's East Suite (Tepidarium E) */
 export const OIL_ALCOVES = [
-  { id: 'alcove_oil_1', x: 24.4, z: -5.2, rotY: 0, benchX: 24.4, benchZ: -4.2 },
-  { id: 'alcove_oil_2', x: 26.6, z: 0.0, rotY: -Math.PI / 2, benchX: 25.6, benchZ: 0.0 },
-  { id: 'alcove_oil_3', x: 24.4, z: 5.2, rotY: Math.PI, benchX: 24.4, benchZ: 4.2 },
+  { id: 'alcove_oil_1', x: 34.4, z: 2.2, rotY: -Math.PI / 2, benchX: 33.3, benchZ: 2.2 },  // Women's East Tepidarium E
+  { id: 'alcove_oil_2', x: 34.4, z: 5.8, rotY: -Math.PI / 2, benchX: 33.3, benchZ: 5.8 },  // Women's East Tepidarium E
+  { id: 'alcove_oil_3', x: -31.0, z: 3.4, rotY: Math.PI / 2, benchX: -29.9, benchZ: 3.4 }, // Men's West Tepidarium L
 ];
 
-/**
- * Apodyterium Wooden Changing Cubby Racks inside the Great Bath North-Central Rectangular Exedra
- * (inspired by Charles E. Davis's 1884 discovery of timber clothes-rail slots in that exact exedra!)
- */
+/** Changing Cubby Racks in BOTH Great Bath North Exedra & Women's East Changing Room (Room D) */
 export const CUBBY_RACKS = [
-  { index: 0, x: -1.7, z: -10.35, rotY: 0 },
-  { index: 1, x: 0.0, z: -10.35, rotY: 0 },
-  { index: 2, x: 1.7, z: -10.35, rotY: 0 },
+  { index: 0, x: -1.6, z: -10.9, rotY: 0 },
+  { index: 1, x: 26.2, z: 10.6, rotY: Math.PI / 2 }, // Women's East Changing Room D
+  { index: 2, x: 34.8, z: 10.6, rotY: -Math.PI / 2 }, // Women's East Changing Room D
 ];
 
 export function isInsidePool2D(p: PoolRect, x: number, z: number): boolean {
@@ -462,14 +595,14 @@ export function evaluateZoneFloorY(zone: WalkZone, x: number, z: number): number
     y = r.fromY + (r.toY - r.fromY) * t;
   }
 
-  // Gaius raised Bath-stone dais inside Great Bath South-Central exedra
+  // Gaius Bathmaster Dais inside Great Bath North-Central Exedra
   if (zone.roomId === 'atrium' && y > -0.5) {
     if (x >= GAIUS_DAIS.minX && x <= GAIUS_DAIS.maxX && z >= GAIUS_DAIS.minZ && z <= GAIUS_DAIS.maxZ) {
       return GAIUS_DAIS.topY;
     }
   }
 
-  // Sunken thermal pools on the upper Roman pavement level
+  // Sunken thermal pools on the main Roman pavement level
   if (y > -0.5 && y < 0.5) {
     for (const p of POOLS) {
       if (!isInsidePool2D(p, x, z)) continue;
@@ -483,7 +616,6 @@ export function evaluateZoneFloorY(zone: WalkZone, x: number, z: number): number
       }
 
       if (p.stepSide === 'all') {
-        // Great Bath: 6 continuous Bath-stone steps descending on ALL four sides!
         const edgeDist = Math.min(x - p.minX, p.maxX - x, z - p.minZ, p.maxZ - z);
         const margin = 1.32;
         const depthFrac = Math.min(1.0, Math.max(0.18, edgeDist / margin));
@@ -521,7 +653,6 @@ export function findWalkableFloor(
     if (x >= zone.minX && x <= zone.maxX && z >= zone.minZ && z <= zone.maxZ) {
       const zy = evaluateZoneFloorY(zone, x, z);
       const diff = Math.abs(zy - currentY);
-      // Smooth floor, pool step, temple stair & subterranean ramp transitions without snapping across floors!
       if (diff < 1.55 && diff < bestDiff) {
         bestDiff = diff;
         bestY = zy;
@@ -535,17 +666,22 @@ export function findWalkableFloor(
 
 export function getRoomAt(x: number, y: number, z: number): RoomId {
   if (y < -1.7) {
-    const p = ROOM_BOUNDS.praefurnium;
-    if (x >= p.minX && x <= p.maxX && z >= p.minZ && z <= p.maxZ) return 'praefurnium';
+    if ((x <= -24.6 && x >= -39.6 && z >= -1.5 && z <= 12.2) || (x >= 24.6 && x <= 36.4 && z >= -11.4 && z <= 7.6)) {
+      return 'praefurnium';
+    }
     return 'tunnel';
   }
-  if (z <= -23.8) return 'temple_precinct';
-  if (z <= -11.6 && x <= -4.5 && x >= -18.2) return 'sacred_spring';
-  if (x >= -14.0 && x <= 14.0 && z >= -11.6 && z <= 11.4) return 'atrium';
-  if (x < -14.0 && x >= -24.4 && z >= -5.8 && z <= 5.8) return 'frigidarium';
-  if (x < -24.4 && z >= -6.4 && z <= 9.2) return 'caldarium';
-  if (x > 14.0 && z >= -9.2 && z <= 6.8) return 'tepidarium';
-  return 'tunnel';
+  if (z <= -24.2 && x <= -13.6) return 'temple_precinct';
+  if (z <= -11.9 && x > -13.6) return 'north_plaza';
+  if (z <= -8.4 && x >= -25.6 && x <= -13.6) return 'sacred_spring';
+  if (z >= 11.6 && x >= -24.6 && x <= 25.0) return 'south_gym';
+  if (z >= 4.8 && x >= -24.6 && x <= -14.0) return 'south_gym';
+  if (x >= -14.0 && x <= 14.0 && z >= -11.9 && z <= 11.9) return 'atrium';
+  if (x < -14.0 && x >= -24.6 && z >= -8.4 && z <= 4.8) return 'frigidarium';
+  if (x < -24.6) return 'caldarium';
+  if (x > 14.0 && x <= 24.6 && z >= -11.9 && z <= 11.9) return 'tepidarium';
+  if (x > 24.6) return 'east_womens';
+  return 'atrium';
 }
 
 export function getPoolAt(x: number, y: number, z: number): PoolRect | null {

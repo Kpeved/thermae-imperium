@@ -144,30 +144,60 @@ export class SoundEngine {
     if (!this.unlocked || !this.ctx || this.muted) return;
     const now = this.ctx.currentTime;
 
-    const waterTarget =
-      room === 'sacred_spring'
-        ? 0.22
-        : room === 'atrium'
-          ? 0.15
-          : room === 'frigidarium'
-            ? 0.17
-            : room === 'tepidarium'
-              ? 0.10
-              : room === 'caldarium'
-                ? 0.08
-                : room === 'temple_precinct'
-                  ? 0.04
-                  : 0.02;
-    const furnaceTarget =
-      (room === 'praefurnium' ? 0.36 : room === 'tunnel' ? 0.14 : room === 'caldarium' ? 0.11 : 0.015) *
-      (0.25 + furnaceHeat * 0.95);
+    const waterLevels: Record<RoomId, number> = {
+      sacred_spring: 0.22,
+      frigidarium: 0.17,
+      atrium: 0.15,
+      tepidarium: 0.10,
+      east_womens: 0.09,
+      caldarium: 0.08,
+      south_gym: 0.05,
+      temple_precinct: 0.04,
+      north_plaza: 0.03,
+      praefurnium: 0.02,
+      tunnel: 0.02,
+    };
+    const furnaceLevels: Record<RoomId, number> = {
+      praefurnium: 0.36,
+      tunnel: 0.14,
+      caldarium: 0.11,
+      east_womens: 0.10,
+      atrium: 0.015,
+      sacred_spring: 0.015,
+      temple_precinct: 0.015,
+      south_gym: 0.015,
+      frigidarium: 0.015,
+      tepidarium: 0.015,
+      north_plaza: 0.008,
+    };
+    const steamLevels: Record<RoomId, number> = {
+      sacred_spring: 0.14,
+      caldarium: 0.22,
+      east_womens: 0.17,
+      atrium: 0.045,
+      tepidarium: 0.04,
+      south_gym: 0.012,
+      frigidarium: 0.008,
+      temple_precinct: 0.008,
+      praefurnium: 0.008,
+      tunnel: 0.008,
+      north_plaza: 0.006,
+    };
+
+    const waterTarget = waterLevels[room];
+    const furnaceTarget = furnaceLevels[room] * (0.25 + furnaceHeat * 0.95);
     const steamTarget =
       room === 'sacred_spring'
-        ? 0.14
-        : (room === 'caldarium' ? 0.22 : room === 'atrium' ? 0.045 : room === 'tepidarium' ? 0.04 : 0.008) *
-          Math.max(0.15, caldariumSteam);
+        ? steamLevels.sacred_spring
+        : steamLevels[room] * Math.max(0.15, caldariumSteam);
     const crowdTarget =
-      room === 'praefurnium' || room === 'tunnel' ? 0.01 : Math.min(0.14, guestCount * 0.022);
+      room === 'praefurnium' || room === 'tunnel'
+        ? 0.01
+        : room === 'north_plaza'
+          ? Math.min(0.15, guestCount * 0.024)
+          : room === 'south_gym'
+            ? Math.min(0.13, guestCount * 0.022)
+            : Math.min(0.14, guestCount * 0.022);
     const tensionTarget = tension * 0.13;
 
     this.waterGain?.gain.setTargetAtTime(waterTarget, now, 0.3);

@@ -19,6 +19,8 @@ export interface PbrMaterialSet {
   bathHippocampMosaic: THREE.MeshStandardMaterial;
   bathTerracottaRoof: THREE.MeshStandardMaterial;
   bathCofferedVault: THREE.MeshStandardMaterial;
+  bathVaultPlaster: THREE.MeshStandardMaterial;
+  bathGymSand: THREE.MeshStandardMaterial;
   bathCarvedFrieze: THREE.MeshStandardMaterial;
   gildedGold: THREE.MeshStandardMaterial;
   // Shared classical materials for props & subterranean hypocaust
@@ -57,16 +59,18 @@ export interface LoadedCharacterAsset {
 }
 
 const BATH_WING_MODELS = [
-  'bath_great_hall',
-  'bath_sacred_spring',
-  'bath_temple_precinct',
-  'bath_west_baths',
-  'bath_east_baths',
-  'bath_subterranean_hypocaust',
+  'as_great_bath',
+  'as_sacred_spring',
+  'as_temple_precinct',
+  'as_north_plaza_tholos',
+  'as_west_baths_mens',
+  'as_east_baths_womens',
+  'as_south_gym_palaestra',
+  'as_subterranean_hypocausts',
 ] as const;
 
 const LANDSCAPE_MODELS = [
-  'bath_somerset_landscape',
+  'as_somerset_town_valley',
   'tree_oak',
   'tree_cypress',
   'tree_willow',
@@ -338,6 +342,35 @@ export class AssetBank {
       this.lightingUniforms
     );
 
+    // Smooth pale cream Roman lime-concrete vault stucco (Bath Roman Baths Museum 4th-century scale model)
+    const bathVaultPlaster = applyRomanArchitecturalLighting(
+      new THREE.MeshStandardMaterial({
+        name: 'BathVaultPlaster',
+        color: 0xebe3d5,
+        normalMap: bathLimestone.normalMap,
+        normalScale: new THREE.Vector2(0.42, 0.42),
+        roughnessMap: bathLimestone.roughnessMap,
+        roughness: 0.86,
+        envMapIntensity: 0.62,
+      }),
+      this.lightingUniforms
+    );
+
+    // Warm golden Roman Palaestra athletic wrestling sand for the South Outdoor Roman Gym
+    const bathGymSand = applyRomanArchitecturalLighting(
+      new THREE.MeshStandardMaterial({
+        name: 'BathGymSand',
+        color: 0xd4b67c,
+        normalMap: bathFlagstone.normalMap,
+        normalScale: new THREE.Vector2(0.55, 0.55),
+        roughnessMap: bathFlagstone.roughnessMap,
+        roughness: 0.96,
+        envMapIntensity: 0.36,
+      }),
+      this.lightingUniforms,
+      { receiveCaustics: false }
+    );
+
     // Warm honey-gold carved Bath limestone frieze & capitals
     const bathCarvedFrieze = applyRomanArchitecturalLighting(
       new THREE.MeshStandardMaterial({
@@ -448,6 +481,8 @@ export class AssetBank {
       bathHippocampMosaic,
       bathTerracottaRoof,
       bathCofferedVault,
+      bathVaultPlaster,
+      bathGymSand,
       bathCarvedFrieze,
       gildedGold,
       travertine,
@@ -485,17 +520,18 @@ export class AssetBank {
         slice.map(async (name) => {
           try {
             const gltf = await this.gltfLoader.loadAsync(`./assets/models/${name}.glb`);
-            const isBathWing = name.startsWith('bath_');
-            const isTreeOrBush = name.startsWith('tree_') || name.startsWith('bush_');
+            const isBathWing = name.startsWith('as_');
+            const isLandscape = name === 'as_somerset_town_valley';
+            const isTree = name.startsWith('tree_');
             const shouldCast =
               isBathWing ||
-              isTreeOrBush ||
+              isTree ||
               name === 'column_corinthian' ||
               name === 'arch_colonnade' ||
               name === 'statue_classical' ||
               name === 'brazier_iron' ||
               name === 'hypocaust_pilae';
-            this.enhanceGltfMaterials(gltf.scene, name.startsWith('char_'), shouldCast, name === 'bath_somerset_landscape');
+            this.enhanceGltfMaterials(gltf.scene, name.startsWith('char_'), shouldCast, isLandscape);
             this.gltfCache.set(name, gltf);
           } catch (err) {
             console.warn(`[AssetBank] Failed to load ${name}.glb`, err);
@@ -585,6 +621,10 @@ export class AssetBank {
         obj.material = this.materials.bathSinterStone;
       } else if (mName.includes('bathcofferedvault')) {
         obj.material = this.materials.bathCofferedVault;
+      } else if (mName.includes('bathvaultplaster')) {
+        obj.material = this.materials.bathVaultPlaster;
+      } else if (mName.includes('bathgymsand')) {
+        obj.material = this.materials.bathGymSand;
       } else if (mName.includes('bathterracottaroof')) {
         obj.material = this.materials.bathTerracottaRoof;
       } else if (mName.includes('bathgorgonpediment')) {

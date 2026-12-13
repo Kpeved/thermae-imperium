@@ -204,6 +204,7 @@ export class BathhouseSimulation {
     // Reset daily fixtures cleanly
     world.clearAllBloodStains();
     world.setDoorBarred('door_caldarium', false);
+    world.setDoorBarred('door_womens_caldarium', false);
     world.damperClosed = false;
     world.damperBroken = false;
     for (const alc of world.oilAlcoves) {
@@ -403,7 +404,7 @@ export class BathhouseSimulation {
 
     if (this.day === 1) {
       if (!this.spokeToGaiusToday) {
-        return { title: 'MISSION I · AQUAE SULIS OPENING', step: 'Speak with Gaius on the Great Bath South Dais' };
+        return { title: 'MISSION I · AQUAE SULIS OPENING', step: 'Speak with Gaius on the Great Bath North Dais' };
       }
       if (!this.flushedImpluviumToday) {
         return { title: 'MISSION I · AQUAE SULIS OPENING', step: 'Turn the Great Bath Thermal Sluice Valve (NW corner) to clarify the water' };
@@ -411,7 +412,7 @@ export class BathhouseSimulation {
       if (!this.stokedFurnaceToday) {
         return {
           title: 'MISSION I · AQUAE SULIS OPENING',
-          step: 'Descend a service door to the West Hypocaust and feed firewood into the furnace',
+          step: 'Descend a service door to the Dual Hypocausts and feed firewood into the furnace',
         };
       }
       if (this.phase === 'dawn') {
@@ -423,7 +424,7 @@ export class BathhouseSimulation {
       if (this.phase === 'open') {
         return {
           title: 'MISSION I · AQUAE SULIS OPENING',
-          step: 'Tend the Great Bath, Circular Bath, East Baths, heat & grooming to earn Denarii',
+          step: "Tend the Great Bath, Men's & Women's Suites, Outdoor Gym, heat & grooming to earn Denarii",
         };
       }
       return { title: 'DUSK CLOSING', step: 'Finish cleanup or close the evening ledger when ready' };
@@ -471,7 +472,7 @@ export class BathhouseSimulation {
     const targetHeat = Math.min(1.0, (this.furnaceFuel / 100) * 0.85 + this.bellowsBoost);
     this.furnaceHeat += (targetHeat - this.furnaceHeat) * Math.min(1, dt * 0.8);
 
-    // 2. Room Temperatures & Steam Density across Aquae Sulis (Caldarium Damper + Door Bar trap!)
+    // 2. Room Temperatures & Steam Density across Aquae Sulis (Men's & Women's Caldarium Damper + Door Bar traps!)
     const caldDoor = world.doors.get('door_caldarium');
     const doorSealed = caldDoor ? !caldDoor.open || caldDoor.barred : false;
 
@@ -483,13 +484,35 @@ export class BathhouseSimulation {
     caldC.temperature += (caldTargetTemp - caldC.temperature) * Math.min(1, dt * (world.damperClosed ? 0.35 : 0.48));
     caldC.steamDensity = Math.min(1.0, Math.max(0.12, (caldC.temperature - 28) / 34));
 
-    // Geothermal King's Spring (natural 46°C mineral water) & open-air Somerset Temple Precinct
+    // Women's East Heated Suite driven by furnaceHeat & door_womens_caldarium!
+    if (world.climates.east_womens) {
+      const womensDoor = world.doors.get('door_womens_caldarium');
+      const womensDoorSealed = womensDoor ? !womensDoor.open || womensDoor.barred : false;
+      const womensTargetTemp =
+        world.damperClosed && womensDoorSealed
+          ? 34 + this.furnaceHeat * 35 + 6
+          : 26 + this.furnaceHeat * 21 + (womensDoorSealed ? 2 : -2);
+      const ewC = world.climates.east_womens;
+      ewC.temperature += (womensTargetTemp - ewC.temperature) * Math.min(1, dt * (world.damperClosed && womensDoorSealed ? 0.34 : 0.44));
+      ewC.steamDensity = Math.min(0.95, Math.max(0.10, (ewC.temperature - 28) / 36));
+    }
+
+    // Geothermal King's Spring (46°C), open-air Somerset Temple Precinct, NE Tholos Plaza & Sunlit South Outdoor Gym!
     world.climates.sacred_spring.temperature = 46;
     world.climates.sacred_spring.steamDensity = 0.48;
-    world.climates.temple_precinct.temperature = this.phase === 'dawn' ? 15 : this.phase === 'dusk' ? 14 : 19;
+    const somersetTemp = this.phase === 'dawn' ? 15 : this.phase === 'dusk' ? 15 : 19;
+    world.climates.temple_precinct.temperature = somersetTemp;
     world.climates.temple_precinct.steamDensity = 0.0;
+    if (world.climates.north_plaza) {
+      world.climates.north_plaza.temperature = somersetTemp;
+      world.climates.north_plaza.steamDensity = 0.0;
+    }
+    if (world.climates.south_gym) {
+      world.climates.south_gym.temperature = this.phase === 'dawn' ? 16 : this.phase === 'dusk' ? 16 : 21;
+      world.climates.south_gym.steamDensity = 0.0;
+    }
 
-    // Warm mineral water & hypocaust heat across East Baths (Lucas Bath), Great Bath, Circular Bath & Praefurnium
+    // Warm mineral water & hypocaust heat across Lucas Bath, Great Bath, Circular Bath & Dual Hypocausts
     const tepTarget = 24 + this.furnaceHeat * 14 + (caldC.temperature - 35) * 0.16;
     world.climates.tepidarium.temperature += (tepTarget - world.climates.tepidarium.temperature) * Math.min(1, dt * 0.25);
     world.climates.tepidarium.steamDensity = Math.max(0.06, Math.min(0.35, (world.climates.tepidarium.temperature - 28) / 28));

@@ -375,12 +375,22 @@ export class GameHud {
 
     // Room climate bar
     const roomLabel = roomId === 'tunnel' ? 'Roman Great Drain & Service Tunnel' : ROOM_BOUNDS[roomId].label;
-    const climate = world.climates[roomId];
+    const climate = world.climates[roomId] ?? { temperature: 20, steamDensity: 0 };
     this.elRoomName.textContent = roomLabel.toUpperCase();
     this.elRoomTemp.textContent = `${Math.round(climate.temperature)}°C`;
 
     const roomPool = Array.from(world.pools.values()).find((p) => p.state.roomId === roomId);
-    if (roomPool) {
+    if (roomId === 'south_gym') {
+      this.elRoomClarity.textContent = 'Outdoor Roman Palaestra & Latrines';
+    } else if (roomId === 'north_plaza') {
+      this.elRoomClarity.textContent = 'Civic Plaza, Tholos & Market';
+    } else if (roomId === 'east_womens') {
+      this.elRoomClarity.textContent = roomPool
+        ? roomPool.state.bloodLevel > 15
+          ? `BLOODIED (${Math.round(roomPool.state.bloodLevel)}%)`
+          : `Women's Heated Wing · Water ${Math.round(roomPool.state.clarity)}%`
+        : "Women's Heated Wing";
+    } else if (roomPool) {
       this.elRoomClarity.textContent =
         roomPool.state.bloodLevel > 15
           ? `BLOODIED (${Math.round(roomPool.state.bloodLevel)}%)`
@@ -396,7 +406,7 @@ export class GameHud {
     }
 
     // Warnings (Lethally hot, bloody pool, cold furnace)
-    if (climate.temperature >= 55 && roomId === 'caldarium') {
+    if (climate.temperature >= 55 && (roomId === 'caldarium' || roomId === 'east_womens')) {
       this.elRoomWarn.textContent = 'LETHAL HEAT';
       this.elRoomWarn.classList.remove('hidden');
     } else if (roomPool && roomPool.state.bloodLevel > 15) {
@@ -503,7 +513,9 @@ export class GameHud {
 
     // Screen FX vignettes (Heat glow, Crouch stealth vignette, Danger pulse)
     this.elFxHeat.style.opacity =
-      roomId === 'caldarium' && climate.temperature > 50 ? String(Math.min(0.85, (climate.temperature - 50) / 22)) : '0';
+      (roomId === 'caldarium' || roomId === 'east_womens') && climate.temperature > 50
+        ? String(Math.min(0.85, (climate.temperature - 50) / 22))
+        : '0';
     this.elFxStealth.style.opacity = params.crouching ? '0.65' : '0';
     this.elFxDanger.style.opacity = sim.watchActive || params.awareness > 60 ? '0.65' : '0';
   }

@@ -160,7 +160,7 @@ export function buildMediterraneanIBL(renderer: THREE.WebGLRenderer): THREE.Text
 
 /**
  * Physically-inspired Romano-British Somerset atmospheric sky dome:
- * - 230m-radius dome (camera-centered infinite skybox with depth clamp so 165m Somerset valley hills NEVER clip!)
+ * - 380m-radius dome (camera-centered infinite skybox with depth clamp so 250m-half-extent Somerset valley hills NEVER clip!)
  * - Rayleigh zenith-to-horizon scattering with warm solar-azimuth forward scatter vs cool anti-solar blue
  * - Henyey-Greenstein Mie sun halo, luminous corona & crisp HDR solar disc
  * - Layered drifting procedural FBM clouds (wispy high cirrus + multi-octave sunlit cumulus with soft cool-blue undersides!)
@@ -171,7 +171,7 @@ export class MediterraneanSkyDome {
   public material: THREE.ShaderMaterial;
 
   constructor() {
-    const geo = new THREE.SphereGeometry(230, 48, 32);
+    const geo = new THREE.SphereGeometry(380, 48, 32);
     this.material = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
@@ -191,8 +191,8 @@ export class MediterraneanSkyDome {
         varying vec3 vDir;
         void main() {
           vDir = normalize(position);
-          // Infinite-sky camera-centered dome at 230m radius with safe NDC far-depth clamp:
-          // never clipped by camera.far (260m) and never clips 165m-radius Somerset valley hills!
+          // Infinite-sky camera-centered dome at 380m radius with safe NDC far-depth clamp:
+          // never clipped by camera.far (720m) and never clips 250m-half-extent Somerset valley hills!
           vec4 wp = vec4(position + cameraPosition, 1.0);
           vec4 clip = projectionMatrix * viewMatrix * wp;
           clip.z = clip.w * 0.999995;
@@ -412,30 +412,41 @@ export class SunlitDustMotes {
     this.phases = new Float32Array(count);
 
     for (let i = 0; i < count; i++) {
-      // Distribute across Great Bath clerestory beams, Circular Bath, East Baths, Laconicum oculus, and Temple Precinct
-      const region = i % 5;
+      // Distribute across v2 1:1 Aquae Sulis sunlit halls: Great Bath, Circular Bath, Lucas Bath,
+      // Men's West Suite & SW Laconicum, Women's East Suite, and South Outdoor Roman Gym
+      const region = i % 7;
       let bx = 0;
       let by = 1.0 + Math.random() * 8.0;
       let bz = 0;
       if (region === 0 || region === 1) {
-        // Great Bath Basilica Hall clerestory sunbeams
-        bx = (Math.random() - 0.5) * 22.0;
-        bz = (Math.random() - 0.5) * 11.0;
+        // Great Bath Basilica Hall clerestory sunbeams (X: -11..+11, Z: -5.5..+5.5)
+        bx = -11.0 + Math.random() * 22.0;
+        bz = -5.5 + Math.random() * 11.0;
       } else if (region === 2) {
-        // Circular Bath skylight
+        // Circular Bath skylight (X: -22.5..-16, Z: -4.5..+1.5)
         bx = -22.5 + Math.random() * 6.5;
         by = 0.8 + Math.random() * 5.2;
-        bz = (Math.random() - 0.5) * 6.5;
+        bz = -4.5 + Math.random() * 6.0;
       } else if (region === 3) {
-        // East Baths (Lucas Bath) skylight
-        bx = 16.0 + Math.random() * 9.0;
+        // Lucas Bath clerestory & apses (X: +16..+22.5, Z: -5..+5)
+        bx = 16.0 + Math.random() * 6.5;
         by = 0.8 + Math.random() * 5.2;
-        bz = (Math.random() - 0.5) * 7.5;
-      } else {
-        // West Caldarium & Domed Laconicum oculus
-        bx = -39.5 + Math.random() * 12.0;
+        bz = -5.0 + Math.random() * 10.0;
+      } else if (region === 4) {
+        // Men's West Suite & SW Domed Laconicum oculus (X: -38..-26, Z: -5..+11)
+        bx = -38.0 + Math.random() * 12.0;
         by = 0.8 + Math.random() * 5.5;
-        bz = (Math.random() - 0.5) * 7.0;
+        bz = -5.0 + Math.random() * 16.0;
+      } else if (region === 5) {
+        // Women's East Suite (Caldarium F & Tepidarium E) (X: +26..+35, Z: -5..+6.5)
+        bx = 26.0 + Math.random() * 9.0;
+        by = 0.8 + Math.random() * 5.2;
+        bz = -5.0 + Math.random() * 11.5;
+      } else {
+        // South Outdoor Roman Gym / Palaestra courtyard sunbeams (X: -12..+22, Z: +12.5..+18.5)
+        bx = -12.0 + Math.random() * 34.0;
+        by = 0.7 + Math.random() * 4.5;
+        bz = 12.5 + Math.random() * 6.0;
       }
       this.basePos[i * 3] = bx;
       this.basePos[i * 3 + 1] = by;

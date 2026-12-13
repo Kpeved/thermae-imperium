@@ -62,10 +62,10 @@ class ThermaeGame {
 
   // Interactive 360° Aerial Orbit Overview Camera state
   private aerialMode = false;
-  private aerialTarget = new THREE.Vector3(-2, 2, -16);
-  private aerialAzimuth = 0.68;
-  private aerialElevation = 0.42;
-  private aerialRadius = 64;
+  private aerialTarget = new THREE.Vector3(-8, 2, -16);
+  private aerialAzimuth = 0.65;
+  private aerialElevation = 0.44;
+  private aerialRadius = 112;
   private aerialDragging = false;
   private aerialDragLastX = 0;
   private aerialDragLastY = 0;
@@ -83,16 +83,20 @@ class ThermaeGame {
   private smaaPass!: SMAAPass;
 
   private readonly tourSpots: Record<string, [number, number, number, number, number]> = {
-    atrium: [-9.0, 0.0, 3.1, -1.32, 0.06],
-    gaius: [0.0, 0.0, 5.8, Math.PI, 0.02],
-    temple_precinct: [-1.8, 0.0, -34.6, 1.75, 0.22],
-    sacred_spring: [-6.8, 0.0, -16.8, 1.24, -0.14],
-    frigidarium: [-14.6, 0.0, 0.0, Math.PI / 2, -0.14],
-    tepidarium: [14.6, 0.0, 0.0, -Math.PI / 2, -0.18],
-    caldarium: [-25.4, 0.0, 0.0, 1.70, -0.06],
-    laconicum: [-36.2, 0.0, 1.8, Math.PI / 2, 0.25],
-    praefurnium: [-26.2, SUB_Y, 0.2, Math.PI / 2, -0.04],
-    bridge_river: [32.0, 2.2, -26.0, -1.86, -0.18],
+    atrium: [-11.2, 0.0, 2.6, -1.36, 0.05],
+    gaius: [0.0, 0.0, -6.4, 0.0, 0.02],
+    temple_precinct: [-16.2, 0.0, -38.2, 1.56, 0.14],
+    north_plaza: [14.5, 0.0, -38.5, 2.38, 0.04],
+    sacred_spring: [-14.6, 0.0, -18.2, 1.56, -0.14],
+    south_gym: [-9.2, 0.0, 15.2, -1.42, 0.04],
+    latrines: [-17.8, 0.0, 14.6, -1.55, -0.18],
+    frigidarium: [-14.8, 0.0, -1.4, 1.57, -0.14],
+    caldarium: [-26.2, 0.0, 2.0, 1.40, -0.05],
+    laconicum: [-26.5, 0.0, 8.8, 1.57, 0.22],
+    tepidarium: [15.2, 0.0, 0.0, -1.57, -0.14],
+    east_womens: [26.2, 0.0, 4.1, -1.57, -0.16],
+    praefurnium: [-30.5, SUB_Y, 8.5, 1.57, -0.04],
+    bridge_river: [108.0, 7.5, 16.0, -0.35, -0.18],
     aerial: [18.0, 22.0, -46.0, 2.50, -0.42],
   };
 
@@ -135,8 +139,8 @@ class ThermaeGame {
     this.scene.environment = buildMediterraneanIBL(this.renderer);
     this.scene.environmentIntensity = 0.34;
 
-    // Far plane 420m ensures the entire 165m-radius Somerset valley & 230m volumetric-cloud sky dome NEVER clip!
-    this.camera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerHeight, 0.08, 420);
+    // Far plane 720m ensures the entire 250m-radius Somerset valley & 380m volumetric-cloud sky dome NEVER clip!
+    this.camera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerHeight, 0.08, 720);
     this.scene.add(this.camera);
 
     // AAA Post-Processing Pipeline: WebGL2 4x MSAA HDR RenderTarget + Half-Res HDR Bloom + ACES Output + Filmic Grade + SMAA!
@@ -253,7 +257,7 @@ class ThermaeGame {
     // Render live vaulted Great Bath Basilica Hall behind the Title Card!
     this.camera.position.set(-8.6, 2.65, 0.0);
     this.camera.lookAt(7.0, 2.3, 0.0);
-    this.npcs.spawnNpc('gaius', 0.2, GAIUS_DAIS.topY, 9.85);
+    this.npcs.spawnNpc('gaius', 0.2, GAIUS_DAIS.topY, -10.2, { yaw: 0 });
 
     // Expose safe read/camera helper for live visual verification & benchmarking
     (window as unknown as Record<string, unknown>).__THERMAE__ = {
@@ -271,7 +275,7 @@ class ThermaeGame {
         if (key === 'aerial') {
           if (this.hud.ledgerOpen) this.hud.closeLedger();
           this.paused = false;
-          this.setAerialMode(true, { azimuth: 0.68, elevation: 0.42, radius: 64, target: [-2, 2, -16] });
+          this.setAerialMode(true, { azimuth: 0.65, elevation: 0.44, radius: 112, target: [-8, 2, -16] });
           return true;
         }
         const pt = this.tourSpots[key];
@@ -282,7 +286,7 @@ class ThermaeGame {
         this.player.position.set(pt[0], pt[1], pt[2]);
         this.player.yaw = pt[3];
         this.player.pitch = pt[4];
-        this.player.roomId = key === 'bridge_river' ? 'temple_precinct' : getRoomAt(pt[0], pt[1], pt[2]);
+        this.player.roomId = key === 'bridge_river' ? 'north_plaza' : getRoomAt(pt[0], pt[1], pt[2]);
         this.snapFogNextFrame = true;
         this.scheduleImmediateFrame();
         return true;
@@ -307,6 +311,17 @@ class ThermaeGame {
       },
       openGates: () => this.openBathhouseGates(),
       setQuality: (q: GraphicsQuality, forceShadows = false) => this.applyGraphicsQuality(q, forceShadows),
+      setManualHold: (hold: boolean) => {
+        this.manualRenderHold = hold;
+        if (!hold) this.scheduleImmediateFrame();
+      },
+      renderOneFrame: () => {
+        if (this.softTimer !== null) {
+          window.clearTimeout(this.softTimer);
+          this.softTimer = null;
+        }
+        this.loop();
+      },
       getState: () => ({
         day: this.sim.day,
         phase: this.sim.phase,
@@ -372,7 +387,7 @@ class ThermaeGame {
         if (key === 'aerial') {
           if (this.hud.ledgerOpen) this.hud.closeLedger();
           this.paused = false;
-          this.setAerialMode(true, { azimuth: 0.68, elevation: 0.42, radius: 64, target: [-2, 2, -16] });
+          this.setAerialMode(true, { azimuth: 0.65, elevation: 0.44, radius: 112, target: [-8, 2, -16] });
           return;
         }
         const pt = this.tourSpots[key];
@@ -383,7 +398,8 @@ class ThermaeGame {
         this.player.position.set(pt[0], pt[1], pt[2]);
         this.player.yaw = pt[3];
         this.player.pitch = pt[4];
-        this.player.roomId = key === 'bridge_river' ? 'temple_precinct' : getRoomAt(pt[0], pt[1], pt[2]);
+        this.player.roomId = key === 'bridge_river' ? 'north_plaza' : getRoomAt(pt[0], pt[1], pt[2]);
+        this.snapFogNextFrame = true;
         this.scheduleImmediateFrame();
       });
     });
@@ -450,7 +466,7 @@ class ThermaeGame {
     this.sim.startDawn(dayNumber, this.world);
     this.syncServusHelpers();
 
-    // Reset player on Great Bath West Schola looking East down the emerald pool & South Dais!
+    // Reset player on Great Bath West Schola looking East down the emerald pool & North Dais!
     this.player.position.set(-11.6, 0.0, 2.8);
     this.player.yaw = -1.36;
     this.player.pitch = 0.04;
@@ -460,14 +476,25 @@ class ThermaeGame {
     this.player.activeAction = null;
     if (this.world.skimmerWorldMesh) this.world.skimmerWorldMesh.visible = true;
 
+    // Populate Aquae Sulis immediately with authentic Roman activity across every v2 wing!
+    // 1–2. Two male Roman athletes exercising in the South Outdoor Roman Gym (Wrestling Ring & Trigon Court)
+    this.npcs.spawnNpc('plebeian', 7.8, 0.0, 14.2, { gender: 'male', activityFocus: 'gym', isAmbient: true });
+    this.npcs.spawnNpc('plebeian', -5.2, 0.0, 14.2, { gender: 'male', activityFocus: 'gym', isAmbient: true });
+    // 3. Female Roman citizen worshipping at the Temple of Sulis Minerva Sacrificial Altar
+    this.npcs.spawnNpc('plebeian', -18.6, 0.0, -37.5, { gender: 'female', activityFocus: 'worship', isAmbient: true, yaw: -Math.PI / 2 });
+    // 4. Roman merchant browsing the NE Tholos Civic Plaza & Market Portico
+    this.npcs.spawnNpc('merchant', -3.5, 0.0, -25.0, { gender: 'male', activityFocus: 'plaza', isAmbient: true });
+    // 5. Female bather enjoying the Women's East Suite & Lucas Bath
+    this.npcs.spawnNpc('plebeian', 28.5, 0.0, 4.1, { gender: 'female', activityFocus: 'bath', isAmbient: true });
+
     this.spawnedGuestsToday = 0;
-    this.maxGuestsToday = Math.min(8, 4 + dayNumber);
+    this.maxGuestsToday = Math.min(10, 5 + dayNumber);
     this.guestSpawnTimer = 2.5;
 
     saveGameToStorage(this.sim.toSaveSnapshot());
 
     if (dayNumber === 1) {
-      this.hud.toast('Day I Dawn: Meet Gaius on the Great Bath South Dais to prepare Aquae Sulis.', 'normal');
+      this.hud.toast('Day I Dawn: Meet Gaius on the Great Bath North Dais to prepare Aquae Sulis.', 'normal');
     } else if (dayNumber === 2) {
       this.hud.toast('Day II Dawn: Senator Crassus inspects Aquae Sulis today! Check the West Hypocaust table for a wax-sealed offer…', 'warn');
     } else {
@@ -607,8 +634,8 @@ class ThermaeGame {
     this.sim.tally.watchVisits++;
     this.sound.playWatchHorn();
     this.hud.toast(`ROMAN CITY WATCH ENTERING: ${reason}! Hide bodies, scrub blood & vent the Caldarium!`, 'danger');
-    this.npcs.spawnNpc('guard', 6.2, 0, -31.5, { name: 'Watch Optio Marcus' });
-    this.npcs.spawnNpc('guard', 6.2, 0, -32.5, { name: 'Watch Legionary Titus' });
+    this.npcs.spawnNpc('guard', -13.6, 0, -37.5, { name: 'Watch Optio Marcus' });
+    this.npcs.spawnNpc('guard', -13.6, 0, -38.5, { name: 'Watch Legionary Titus' });
   }
 
   private triggerArrest(reason: string): void {
@@ -727,7 +754,7 @@ class ThermaeGame {
         this.aerialElevation = Math.max(0.12, Math.min(1.42, opts.elevation));
       }
       if (typeof opts?.radius === 'number') {
-        this.aerialRadius = Math.max(22, Math.min(155, opts.radius));
+        this.aerialRadius = Math.max(22, Math.min(240, opts.radius));
       }
       if (opts?.target && opts.target.length === 3) {
         this.aerialTarget.set(opts.target[0], opts.target[1], opts.target[2]);
@@ -749,7 +776,7 @@ class ThermaeGame {
 
       this.syncAerialCameraTransform();
       this.world.setActiveLevel(
-        'temple_precinct',
+        'north_plaza',
         this.camera.position.y,
         this.camera.position.x,
         this.camera.position.z
@@ -757,7 +784,7 @@ class ThermaeGame {
       this.world.updateSunShadowFocus(this.camera.position, true);
       const fog = this.scene.fog as THREE.FogExp2;
       fog.color.copy(this.fogColorAerial);
-      fog.density = 0.0030;
+      fog.density = 0.00175;
       this.snapFogNextFrame = true;
       this.scheduleImmediateFrame();
     } else {
@@ -799,7 +826,7 @@ class ThermaeGame {
   }
 
   private updateAerialCamera(dt: number): void {
-    // Smooth ground-plane WASD panning across the Somerset valley & River Avon
+    // Smooth ground-plane WASD panning across the walled Aquae Sulis town, River Avon & Somerset valley
     let fwd = 0;
     let right = 0;
     if (this.aerialKeys.has('KeyW') || this.aerialKeys.has('ArrowUp')) fwd += 1;
@@ -817,8 +844,8 @@ class ThermaeGame {
       const cosA = Math.cos(this.aerialAzimuth);
       this.aerialTarget.x += (-sinA * fwd + cosA * right) * panSpeed;
       this.aerialTarget.z += (-cosA * fwd - sinA * right) * panSpeed;
-      this.aerialTarget.x = Math.max(-105, Math.min(105, this.aerialTarget.x));
-      this.aerialTarget.z = Math.max(-105, Math.min(85, this.aerialTarget.z));
+      this.aerialTarget.x = Math.max(-165, Math.min(165, this.aerialTarget.x));
+      this.aerialTarget.z = Math.max(-165, Math.min(145, this.aerialTarget.z));
     }
 
     this.syncAerialCameraTransform();
@@ -880,7 +907,7 @@ class ThermaeGame {
       (e) => {
         if (!this.started || this.paused || this.gameOver || !this.aerialMode) return;
         e.preventDefault();
-        this.aerialRadius = Math.max(42, Math.min(115, this.aerialRadius + e.deltaY * 0.045));
+        this.aerialRadius = Math.max(32, Math.min(220, this.aerialRadius + e.deltaY * 0.055));
         this.syncAerialCameraTransform();
         this.scheduleImmediateFrame();
       },
@@ -1423,7 +1450,7 @@ class ThermaeGame {
         }
         if (d.barred) {
           this.sound.playBarLatch();
-          this.hud.toast('The West Caldarium door is barred from the Circular Bath side!', 'warn');
+          this.hud.toast(`${d.spec.label} is barred from the outside!`, 'warn');
           return;
         }
         this.world.setDoorOpen(d.spec.id, !d.open);
@@ -1436,10 +1463,11 @@ class ThermaeGame {
         if (!d) return;
         const nextBarred = !d.barred;
         const dur = Math.max(0.7, (this.sim.upgrades.latchReinforce ? 1.0 : 1.9) - (this.sim.subterfugeLevel - 1) * 0.08);
+        const wingLabel = d.spec.id === 'door_womens_caldarium' ? "Women's East Caldarium" : "Men's West Caldarium";
         this.player.activeAction = {
           kind: 'bar_door',
           targetId: d.spec.id,
-          label: nextBarred ? 'Barring Caldarium Door' : 'Unbarring Door',
+          label: nextBarred ? `Barring ${wingLabel} Door` : 'Unbarring Door',
           motionHint: 'HOLD TO SLIDE TIMBER BAR',
           progress: 0,
           baseDuration: dur,
@@ -1452,9 +1480,9 @@ class ThermaeGame {
             this.sound.playBarLatch();
             if (nextBarred) {
               this.sim.grantSkillXp('subterfuge', 14);
-              this.hud.toast('Caldarium door BARRED shut! Remember to unbar it before guests or Watch notice.', 'warn');
+              this.hud.toast(`${wingLabel} door BARRED shut! Remember to unbar it before guests or Watch notice.`, 'warn');
             } else {
-              this.hud.toast('Removed the Caldarium timber bar.', 'normal');
+              this.hud.toast(`Removed the ${wingLabel} timber bar.`, 'normal');
             }
           },
         };
@@ -1809,10 +1837,10 @@ class ThermaeGame {
     const isDay2 = this.sim.day === 2 && this.sim.crassusOutcome === 'pending';
     const greeting =
       this.sim.day === 1
-        ? 'Salve, Bathkeeper! Welcome to Aquae Sulis — the Imperial Baths of Bath. Before opening the Temple Precinct Archway, turn the Great Bath thermal sluice valve at the northwest fountain, descend a service stair to stoke the West Hypocaust furnace, and keep clean linens ready.'
+        ? "Salve, Bathkeeper! Welcome to Aquae Sulis — our 4th-century Baths of Bath. From the Great Bath you command the Men's West Suite (Circular Bath, Oblong Bath & Domed Laconicum), the Women's East Suite (Lucas Bath, Hippocamp Mosaic Massage Hall & Changing Rooms), and the sunlit South Outdoor Roman Gym. Turn the Great Bath NW thermal sluice valve, stoke the Dual Hypocausts below, and keep linens ready before opening the Precinct Sanctuary Gate!"
         : isDay2
-          ? 'Salve! Today is the Senatorial Inspection. Senator Marcus Crassus expects gleaming emerald water in the Great Bath, fragrant East Baths oils, and steam in the West Caldarium worthy of Sulis Minerva herself. Keep our ledger spotless… and watch the shadows beneath the hypocaust.'
-          : `Salve, Bathkeeper! Day ${this.sim.day} dawns crisp over Aquae Sulis. Our treasury holds ${Math.round(this.sim.denarii)} Denarii. Shall we commission new fixtures or open the Precinct Archway?`;
+          ? "Salve! Today is the Senatorial Inspection. Senator Marcus Crassus expects gleaming emerald water in the Great Bath, fragrant oils across both the Men's West Suite and Women's East Suite, brisk bouts in the South Outdoor Gym, and roaring steam from the Dual Hypocausts. Keep our ledger spotless… and watch the shadows beneath the furnaces."
+          : `Salve, Bathkeeper! Day ${this.sim.day} dawns crisp over Aquae Sulis. Our treasury holds ${Math.round(this.sim.denarii)} Denarii. Shall we commission new fixtures or open the Precinct Sanctuary Gate?`;
 
     this.hud.openDialogue({
       speaker: 'Gaius the Architect',
@@ -1822,7 +1850,7 @@ class ThermaeGame {
         ...(this.sim.phase === 'dawn'
           ? [
               {
-                label: 'Open the Temple Precinct Archway and welcome patrons!',
+                label: 'Open the Precinct Sanctuary Gate and welcome patrons!',
                 hint: 'Begin Open Hours',
                 onSelect: () => {
                   this.hud.closeDialogue();
@@ -1842,12 +1870,12 @@ class ThermaeGame {
           },
         },
         {
-          label: 'Tell me about the subterranean West Hypocaust & Great Drain',
+          label: 'Tell me about the Dual Hypocausts, Suites & South Outdoor Gym',
           onSelect: () => {
             this.hud.openDialogue({
               speaker: 'Gaius the Architect',
               role: 'Imperial Steward of Aquae Sulis',
-              text: 'Three discreet staff staircases descend beneath Aquae Sulis to the West Hypocaust furnace: behind the Great Bath southwest corner, behind the East Baths south wall via the vaulted Roman Great Drain culvert, and inside the West Caldarium north corner.',
+              text: "Three discreet staff staircases descend beneath Aquae Sulis to the Dual Hypocausts — the roaring West Praefurnium under the Men's West Suite and the East Praefurnium under the Women's East Suite — linked end-to-end by the vaulted Roman Great Drain culvert beneath the South Outdoor Roman Gym.",
               choices: [{ label: 'Understood, Gaius.', onSelect: () => this.hud.closeDialogue() }],
             });
           },
@@ -1936,11 +1964,15 @@ class ThermaeGame {
   }
 
   private spawnNextGuest(): void {
-    // Day 2 spawns Senator Marcus Crassus as the headline VIP entering through the Temple Precinct Archway!
+    // Day 2 spawns Senator Marcus Crassus as the headline VIP entering through the Precinct Sanctuary Gate!
     if (this.sim.day === 2 && !this.sim.crassusSpawnedToday && this.spawnedGuestsToday >= 1) {
       this.sim.crassusSpawnedToday = true;
       this.spawnedGuestsToday++;
-      this.npcs.spawnNpc('senator', 6.2, 0, -32.0, { name: 'Senator Marcus Crassus', isContractTarget: true });
+      this.npcs.spawnNpc('senator', -13.6, 0, -38.0, {
+        name: 'Senator Marcus Crassus',
+        gender: 'male',
+        isContractTarget: true,
+      });
       this.hud.toast('Senator Marcus Crassus has entered the Aquae Sulis Precinct!', 'warn');
       return;
     }
@@ -1951,7 +1983,11 @@ class ThermaeGame {
       const exists = this.npcs.npcs.some((n) => n.name === ct.targetName);
       if (!exists) {
         this.spawnedGuestsToday++;
-        this.npcs.spawnNpc(ct.targetRole, 6.2, 0, -32.0, { name: ct.targetName, isContractTarget: true });
+        this.npcs.spawnNpc(ct.targetRole, -13.6, 0, -38.0, {
+          name: ct.targetName,
+          gender: 'male',
+          isContractTarget: true,
+        });
         if (ct.accepted) {
           this.hud.toast(`Contract Target ${ct.targetName} has arrived at Aquae Sulis.`, 'warn');
         }
@@ -1960,14 +1996,19 @@ class ThermaeGame {
     }
 
     const role = Math.random() < 0.35 ? 'merchant' : 'plebeian';
+    const gender = this.spawnedGuestsToday % 2 === 0 ? 'female' : 'male';
     this.spawnedGuestsToday++;
-    this.npcs.spawnNpc(role, 6.2, 0, -32.0 + (Math.random() - 0.5) * 1.4);
+    this.npcs.spawnNpc(role, -13.6, 0, -38.0 + (Math.random() - 0.5) * 1.6, {
+      gender,
+      activityFocus: 'bath',
+    });
   }
 
   private lastRenderMs = 0;
   private sceneDrawCalls = 0;
   private sceneTriangles = 0;
   private softTimer: number | null = null;
+  private manualRenderHold = false;
   private snapFogNextFrame = false;
   private readonly fogColorSub = new THREE.Color(0x160c08);
   private readonly fogColorSteam = new THREE.Color(0xe5d3bc);
@@ -1977,6 +2018,7 @@ class ThermaeGame {
   private readonly titleFocus = new THREE.Vector3(0, 0, 0);
 
   private scheduleImmediateFrame(): void {
+    if (this.manualRenderHold) return;
     if (this.softTimer !== null) {
       window.clearTimeout(this.softTimer);
       this.softTimer = null;
@@ -2012,9 +2054,11 @@ class ThermaeGame {
       statsEl.textContent = `${Math.round(this.sceneTriangles / 1000)}k tris · ${this.sceneDrawCalls} calls · ${Math.round(this.lastRenderMs)}ms · ${this.npcs.npcs.length} NPCs`;
     }
 
+    if (this.manualRenderHold) return;
+
     // On real hardware GPUs, ALWAYS run full native requestAnimationFrame (60–120 FPS) with zero throttling!
     if (this.isSoftwareWebGL) {
-      const pauseMs = Math.max(idleDelayMs, Math.min(1200, Math.round(this.lastRenderMs * 1.8) + 320));
+      const pauseMs = Math.max(idleDelayMs, Math.min(3000, Math.round(this.lastRenderMs * 1.8) + 450));
       this.softTimer = window.setTimeout(() => {
         this.softTimer = null;
         requestAnimationFrame(this.loop);
@@ -2067,7 +2111,7 @@ class ThermaeGame {
 
       // 3. Update 3D World Shaders, Dynamic Shadows, Level/Landscape Culling, River Avon, Steam & Doors
       const activeFocus = this.aerialMode ? this.camera.position : this.player.position;
-      const activeRoom = this.aerialMode ? 'temple_precinct' : this.player.roomId;
+      const activeRoom = this.aerialMode ? 'north_plaza' : this.player.roomId;
       this.world.update(
         dt,
         this.elapsed,
@@ -2092,13 +2136,21 @@ class ThermaeGame {
         const steam = this.world.climates.caldarium.steamDensity;
         fog.color.lerp(this.fogColorSteam, fogLerp);
         fog.density += (0.015 + steam * 0.034 - fog.density) * fogLerp;
+      } else if (!isAerialView && this.player.roomId === 'east_womens') {
+        const steam = this.world.climates.east_womens?.steamDensity ?? 0.25;
+        fog.color.lerp(this.fogColorSteam, fogLerp);
+        fog.density += (0.012 + steam * 0.024 - fog.density) * fogLerp;
       } else if (!isAerialView && this.player.roomId === 'sacred_spring') {
         fog.color.lerp(this.fogColorSpring, fogLerp);
         fog.density += (0.012 - fog.density) * fogLerp;
       } else if (isAerialView) {
         fog.color.lerp(this.fogColorAerial, fogLerp);
-        fog.density += (0.0030 - fog.density) * fogLerp;
-      } else if (this.player.roomId === 'temple_precinct') {
+        fog.density += (0.00175 - fog.density) * fogLerp;
+      } else if (
+        this.player.roomId === 'temple_precinct' ||
+        this.player.roomId === 'north_plaza' ||
+        this.player.roomId === 'south_gym'
+      ) {
         fog.color.lerp(this.fogColorAerial, fogLerp);
         fog.density += (0.0018 - fog.density) * fogLerp;
       } else {
@@ -2152,7 +2204,10 @@ class ThermaeGame {
         crouching: this.player.crouching,
         awareness: perception.maxAwareness,
         beingWatchedBy: perception.beingWatchedBy,
-        inSteamCover: !this.aerialMode && this.player.roomId === 'caldarium' && this.world.climates.caldarium.steamDensity > 0.45,
+        inSteamCover:
+          !this.aerialMode &&
+          ((this.player.roomId === 'caldarium' && this.world.climates.caldarium.steamDensity > 0.45) ||
+            (this.player.roomId === 'east_womens' && (this.world.climates.east_womens?.steamDensity ?? 0) > 0.45)),
         lookPrompt: this.currentLook ? { title: this.currentLook.title, lines: this.currentLook.lines } : null,
         activeAction: this.player.activeAction,
       });

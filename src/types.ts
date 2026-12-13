@@ -2,8 +2,11 @@ export type RoomId =
   | 'atrium'
   | 'sacred_spring'
   | 'temple_precinct'
+  | 'north_plaza'
+  | 'south_gym'
   | 'frigidarium'
   | 'tepidarium'
+  | 'east_womens'
   | 'caldarium'
   | 'praefurnium'
   | 'tunnel';
@@ -23,10 +26,14 @@ export type GraphicsQuality = 'high' | 'medium' | 'low';
 
 export type NpcRole = 'gaius' | 'plebeian' | 'merchant' | 'senator' | 'servus' | 'guard';
 
+export type NpcGender = 'male' | 'female';
+
 export type NpcState =
   | 'idle'
   | 'walking'
   | 'changing'
+  | 'exercising'
+  | 'worshipping'
   | 'soaking'
   | 'lounging'
   | 'needs_grooming'
@@ -76,7 +83,14 @@ export interface ContractData {
 }
 
 export interface PoolState {
-  id: 'impluvium' | 'frigidarium' | 'tepidarium' | 'caldarium_west' | 'caldarium_east';
+  id:
+    | 'impluvium'
+    | 'frigidarium'
+    | 'tepidarium'
+    | 'caldarium_west'
+    | 'caldarium_east'
+    | 'east_womens_north'
+    | 'east_womens_south';
   roomId: RoomId;
   name: string;
   clarity: number;      // 0..100 (100 = crystal turquoise)
